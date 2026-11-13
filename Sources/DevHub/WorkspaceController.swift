@@ -1,0 +1,267 @@
+import AppKit
+import ApplicationServices
+import Darwin
+
+@MainActor final class WorkspaceController: ObservableObject {
+    @Published var active: Set<UUID> = []
+    @Published var busy: Set<UUID> = []
+    @Published var message: String?
+    @Published var screens = NSScreen.screens
+    private struct TerminalSession { let tty: String; let token: String; let resourceID: UUID }
+    private var terminalTTYs: [UUID: [TerminalSession]] = [:]
+    private var resourceWindows: [UUID: [UUID: [AXUIElement]]] = [:]
+    private var owned: [UUID: [AXUIElement]] = [:]
+    init() {
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.screens = NSScreen.screens }
+        }
+    }
+    var trusted: Bool { AXIsProcessTrusted() }
+    func requestPermission() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        if !trusted, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+    private func windows(_ app: NSRunningApplication) -> [AXUIElement] {
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(element, 1)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success else { return [] }
+        return value as? [AXUIElement] ?? []
+    }
+    private func isOpen(_ window: AXUIElement) -> Bool {
+        var role: CFTypeRef?
+        return AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &role) == .success
+    }
+    @discardableResult private func liveWindows(_ project: Project) -> [AXUIElement] {
+        var byProcess: [pid_t: [AXUIElement]] = [:]
+        let live = (owned[project.id] ?? []).filter { window in
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(window, &pid) == .success,
+                  let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return false }
+            if byProcess[pid] == nil { byProcess[pid] = windows(app) }
+            return byProcess[pid, default: []].contains { CFEqual($0, window) }
+        }
+        owned[project.id] = live
+        if live.isEmpty { active.remove(project.id) } else { active.insert(project.id) }
+        return live
+    }
+    func refreshActiveProjects(_ projects: [Project]) {
+        active.formIntersection(Set(projects.map(\.id)))
+        for project in projects where active.contains(project.id) { liveWindows(project) }
+    }
+    private func appWindows(_ url: URL?) -> [AXUIElement] {
+        guard let url else { return [] }
+        return NSWorkspace.shared.runningApplications
+            .filter { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }
+            .flatMap { windows($0) }
+    }
+    private func quote(_ value: String) -> String { "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+    private func shellQuote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+    @discardableResult private func script(_ source: String) throws -> NSAppleEventDescriptor? {
+        var error: NSDictionary?
+        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
+        if let error { throw NSError(domain: "DevHub", code: 1, userInfo: [NSLocalizedDescriptionKey: error[NSAppleScript.errorMessage] as? String ?? "Automation failed"]) }
+        return result
+    }
+    func open(_ project: Project) async {
+        guard busy.isEmpty else { message = "Wait for the current workspace to finish opening."; return }
+        guard trusted else {
+            message = "macOS has not granted window control to this copy of DevHub. Move this app to Applications and quit any other copies. In System Settings → Privacy & Security → Accessibility, remove the existing DevHub entry with the minus button, add DevHub from Applications, and enable it. Then quit and reopen DevHub. Current app: \(Bundle.main.bundleURL.path)"
+            return
+        }
+        let live = liveWindows(project)
+        busy.insert(project.id)
+        defer { busy.remove(project.id) }
+        var tracked = live
+        var failures: [String] = []
+        for resource in project.resources {
+            let remaining = (resourceWindows[project.id]?[resource.id] ?? []).filter { candidate in
+                live.contains { CFEqual($0, candidate) }
+            }
+            resourceWindows[project.id, default: [:]][resource.id] = remaining
+            if !remaining.isEmpty {
+                for window in remaining {
+                    AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                    _ = place(window, resource: resource)
+                }
+                continue
+            }
+            terminalTTYs[project.id]?.removeAll { $0.resourceID == resource.id }
+            let expectedApp: URL?
+            switch resource.kind {
+            case .terminal: expectedApp = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+            case .application: expectedApp = URL(fileURLWithPath: resource.appPath)
+            case .website:
+                if !resource.appPath.isEmpty { expectedApp = URL(fileURLWithPath: resource.appPath) }
+                else if let url = URL(string: resource.target), ["http", "https"].contains(url.scheme ?? "") { expectedApp = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") }
+                else if let url = URL(string: resource.target) { expectedApp = NSWorkspace.shared.urlForApplication(toOpen: url) }
+                else { expectedApp = nil }
+            }
+            let before = appWindows(expectedApp)
+            do {
+                switch resource.kind {
+                case .terminal:
+                    let command = (resource.directory.isEmpty ? "" : "cd " + shellQuote(resource.directory) + " && ") + resource.target
+                    let token = "DevHub · \(project.name) · \(UUID().uuidString)"
+                    let result = try script("tell application \"Terminal\"\nactivate\nset projectTab to do script \(quote(command))\nset custom title of projectTab to \(quote(token))\nreturn tty of projectTab\nend tell")
+                    if let tty = result?.stringValue { terminalTTYs[project.id, default: []].append(TerminalSession(tty: tty, token: token, resourceID: resource.id)) }
+                case .website:
+                    guard let url = URL(string: resource.target), ["https", "http", "notion", "spotify"].contains(url.scheme?.lowercased() ?? "") else { throw failure("Enter a valid http, https, notion, or spotify URL") }
+                    if resource.appPath.isEmpty && ["https", "http"].contains(url.scheme ?? "") {
+                        try script("tell application \"Safari\"\nmake new document with properties {URL:\(quote(url.absoluteString))}\nactivate\nend tell")
+                    } else if !resource.appPath.isEmpty {
+                        let config = NSWorkspace.OpenConfiguration()
+                        _ = try await NSWorkspace.shared.open([url], withApplicationAt: URL(fileURLWithPath: resource.appPath), configuration: config)
+                    } else { if !NSWorkspace.shared.open(url) { throw failure("No application can open this URL") } }
+                case .application:
+                    guard FileManager.default.fileExists(atPath: resource.appPath) else { throw failure("Choose an installed application") }
+                    let config = NSWorkspace.OpenConfiguration()
+                    if resource.target.isEmpty { _ = try await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: resource.appPath), configuration: config) }
+                    else {
+                        guard FileManager.default.fileExists(atPath: resource.target) else { throw failure("The file or project folder does not exist") }
+                        _ = try await NSWorkspace.shared.open([URL(fileURLWithPath: resource.target)], withApplicationAt: URL(fileURLWithPath: resource.appPath), configuration: config)
+                    }
+                }
+                var added: [AXUIElement] = []
+                for attempt in 0..<60 {
+                    if attempt > 0 { try await Task.sleep(for: .milliseconds(50)) }
+                    added = appWindows(expectedApp)
+                        .filter { candidate in !before.contains { CFEqual($0, candidate) } }
+                    if !added.isEmpty { break }
+                }
+                if added.isEmpty { failures.append("\(resource.name): opened, but no new controllable window appeared. The app may have reused an existing window.") }
+                resourceWindows[project.id, default: [:]][resource.id] = added
+                for window in added {
+                    if !tracked.contains(where: { CFEqual($0, window) }) { tracked.append(window) }
+                    if !place(window, resource: resource) { failures.append("\(resource.name): this window could not be resized or moved.") }
+                }
+            } catch { failures.append("\(resource.name): \(error.localizedDescription)") }
+        }
+        owned[project.id] = tracked
+        if !tracked.isEmpty { active.insert(project.id) }
+        if !failures.isEmpty { message = failures.joined(separator: "\n\n") }
+    }
+    private func failure(_ text: String) -> NSError { NSError(domain: "DevHub", code: 1, userInfo: [NSLocalizedDescriptionKey: text]) }
+    private func place(_ window: AXUIElement, resource: Resource) -> Bool {
+        guard !screens.isEmpty else { return false }
+        let screen = screens.indices.contains(resource.monitor) ? screens[resource.monitor] : screens[0]
+        let primaryHeight = screens[0].frame.maxY
+        let f = screen.visibleFrame
+        let axFrame = CGRect(x: f.minX, y: primaryHeight - f.maxY, width: f.width, height: f.height)
+        let rect = resource.placement.rect(in: axFrame)
+        var point = rect.origin; var size = rect.size
+        guard let p = AXValueCreate(.cgPoint, &point), let s = AXValueCreate(.cgSize, &size) else { return false }
+        AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        let a = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, p)
+        let b = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, s)
+        return a == .success && b == .success
+    }
+    // Use the application's own Save command; Save As and conflict dialogs remain interactive.
+    private func requestSave(_ window: AXUIElement) {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(window, &pid) == .success,
+              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier != "com.apple.Terminal" else { return }
+        AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        let app = AXUIElementCreateApplication(pid)
+        var bar: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar) == .success, let bar else { return }
+        func findSave(_ element: AXUIElement, depth: Int) -> Bool {
+            guard depth < 5 else { return false }
+            var key: CFTypeRef?; var modifiers: CFTypeRef?; var enabled: CFTypeRef?
+            AXUIElementCopyAttributeValue(element, "AXMenuItemCmdChar" as CFString, &key)
+            AXUIElementCopyAttributeValue(element, "AXMenuItemCmdModifiers" as CFString, &modifiers)
+            AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &enabled)
+            if (key as? String)?.lowercased() == "s", (modifiers as? NSNumber)?.intValue == 0, (enabled as? Bool) == true {
+                return AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+            }
+            var children: CFTypeRef?
+            AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+            for child in children as? [AXUIElement] ?? [] { if findSave(child, depth: depth + 1) { return true } }
+            return false
+        }
+        _ = findSave(bar as! AXUIElement, depth: 0)
+    }
+    private func canSave(_ window: AXUIElement, project: Project) -> Bool {
+        project.resources.filter { $0.kind == .application }.contains { resource in
+            (resourceWindows[project.id]?[resource.id] ?? []).contains { CFEqual($0, window) }
+        }
+    }
+    func save(_ project: Project) {
+        guard busy.isEmpty else { return }
+        for window in liveWindows(project) where canSave(window, project: project) { requestSave(window) }
+    }
+    func hide(_ project: Project) {
+        guard busy.isEmpty else { return }
+        var failed = false
+        for window in liveWindows(project) {
+            if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) != .success { failed = true }
+        }
+        if failed { message = "Some open windows could not be hidden." }
+    }
+    private func stopForegroundProcess(tty: String) throws {
+        // macOS does not allow tcgetpgrp on another process's controlling terminal.
+        // ps marks foreground jobs with + and limits this query to the verified TTY.
+        guard tty.hasPrefix("/dev/tty") else { throw failure("Invalid terminal device") }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-t", URL(fileURLWithPath: tty).lastPathComponent, "-o", "pgid=,stat="]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return } // Session may already have exited.
+        let groups = Set((String(data: data, encoding: .utf8) ?? "").split(separator: "\n").compactMap { line -> pid_t? in
+            let fields = line.split(whereSeparator: { $0.isWhitespace })
+            guard fields.count == 2, fields[1].contains("+"), let group = Int32(fields[0]), group > 1, group != getpgrp() else { return nil }
+            return group
+        })
+        for group in groups {
+            if Darwin.kill(-group, SIGTERM) != 0 && errno != ESRCH { throw failure("Could not stop a terminal command: \(String(cString: strerror(errno)))") }
+        }
+    }
+    func close(_ project: Project) async {
+        guard busy.isEmpty else { return }
+        busy.insert(project.id)
+        defer { busy.remove(project.id) }
+        let live = liveWindows(project)
+        guard !live.isEmpty else { return }
+        var failures: [String] = []
+        // Only target terminal sessions created by this project, never unrelated terminals.
+        for session in terminalTTYs[project.id] ?? [] {
+            let tty = session.tty
+            do {
+                let exists = try script("tell application \"Terminal\"\nrepeat with w in windows\nrepeat with t in tabs of w\nif tty of t is \(quote(tty)) and custom title of t is \(quote(session.token)) then return true\nend repeat\nend repeat\nreturn false\nend tell")?.booleanValue == true
+                guard exists else { continue }
+                try stopForegroundProcess(tty: tty)
+                try? await Task.sleep(for: .milliseconds(100))
+                let closed = try script("tell application \"Terminal\"\nrepeat with w in windows\nrepeat with t in tabs of w\nif tty of t is \(quote(tty)) and custom title of t is \(quote(session.token)) then\nif (count of tabs of w) is 1 then\nclose w\nreturn true\nelse\nreturn false\nend if\nend if\nend repeat\nend repeat\nreturn true\nend tell")?.booleanValue == true
+                if !closed { failures.append("A project terminal now shares a window with other tabs. Its command was stopped; close that tab manually to keep your other tabs open.") }
+            } catch { failures.append("Terminal: \(error.localizedDescription)") }
+        }
+        for window in live where isOpen(window) {
+            var pid: pid_t = 0
+            AXUIElementGetPid(window, &pid)
+            if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.Terminal" { continue }
+            if canSave(window, project: project) { requestSave(window) }
+            // Give the app a chance to present Save As or another save dialog before closing.
+            try? await Task.sleep(for: .milliseconds(150))
+            var sheets: CFTypeRef?
+            AXUIElementCopyAttributeValue(window, "AXSheets" as CFString, &sheets)
+            if !(sheets as? [AXUIElement] ?? []).isEmpty { continue }
+            var button: CFTypeRef?
+            if AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button) == .success, let button {
+                if AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) != .success { failures.append("A window could not be closed.") }
+            }
+        }
+        liveWindows(project)
+        if !failures.isEmpty { message = failures.joined(separator: "\n") }
+    }
+}

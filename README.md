@@ -1,0 +1,52 @@
+# DevHub
+
+A personal native macOS workspace launcher. SwiftUI, charcoal panels, red accents, and local project storage. Requires macOS 14+ and Swift 6 tools; no third-party dependencies.
+
+## Run
+
+```sh
+./scripts/build-app.sh
+open dist/DevHub.app
+```
+
+Keep the app in a stable location before granting permissions (for example, copy it to Applications). Enable DevHub in **System Settings → Privacy & Security → Accessibility** to control windows. macOS also asks for Automation permission when opening Safari or Terminal.
+
+If Accessibility is enabled but DevHub still reports missing permission after an update, quit DevHub, replace the copy in Applications, remove the old DevHub entry from Accessibility using the minus button, and add the Applications copy again. Enable it and reopen DevHub. The build uses a stable local signing requirement for subsequent rebuilds.
+
+## Configure a project
+
+Choose **New project**, give it a name, and add resources:
+
+- **Application:** choose an installed `.app`, optionally with a project folder or file. For VS Code, select Visual Studio Code and your repository folder.
+- **Website:** enter a web URL or a supported deep link (such as a Notion page). Web links open a new Safari window by default. You can choose another application, but it may reuse a window or tab.
+- **Terminal:** enter a shell command and optionally select its working directory. Each resource runs in a new Terminal window. Commands execute as your user; enter commands you trust.
+
+Click a project card to edit it. The Open, Hide, and Save & Close buttons control its windows.
+
+Choose a connected monitor and a window position. Small floating window opens a compact, centered window; applications can enforce a larger minimum size, and it does not stay above other windows. Fill screen uses the visible display area rather than entering macOS full-screen mode. Disconnected monitor selections fall back to the first display.
+
+**Open** launches resources and positions new accessible windows. Pressing Open again restores windows that remain open and relaunches missing resources, so closing one resource does not prevent it from opening next time. **Hide** and **Save & Close** check whether tracked windows still exist before acting. **Save & Close** requests each application’s standard Save command, then normal window closure. Save As, conflicts, and unsaved documents can still require your input; Save applies only to Application resources with an enabled standard Save command, excluding Terminal even if chosen as an application. Terminal resources and Website links never receive Save. Save applies to the current document in each tracked window, not every background tab. The project menu also has **Save open windows**.
+
+For Terminal sessions created during this DevHub session, Save & Close verifies the session identity, sends SIGTERM to its foreground process group, and closes its window. If other tabs have been added to the same window, the command is stopped but the window is left open to preserve those tabs. Terminal may still ask for confirmation. Background or detached processes are not guaranteed to stop. Unrelated terminal sessions are excluded.
+
+The dashboard starts at 640 × 520 and can shrink to 380 × 300. The top statistics strip shows total projects, active projects, connected displays, and total configured resources. Active projects refresh when returning to DevHub. The original charcoal panels, red accents, logo, styled cards, and rounded typography are retained in a compact layout. The smaller header hides automatically below 400 pixels in height, and the sidebar has been removed. Window discovery checks only the target application, immediately and then every 50 ms, with a maximum wait of about three seconds per resource.
+
+## Current limits
+
+- Spaces enumeration and movement are not implemented: macOS does not provide a supported public Spaces management API. With one display, layouts share the current desktop; create and assign Spaces manually in Mission Control.
+- Tracking lasts for the current DevHub process. Existing windows are excluded; if an application reuses a window, DevHub reports that it cannot take control of that window. Browser tabs are not individually tracked.
+- New windows are identified in the target application during launch. Avoid manually opening other windows in the same application while a launch is in progress.
+- Some applications impose minimum window sizes or do not expose Accessibility controls. DevHub reports positioning failures.
+- Terminal termination and document saving depend on application support. Check any remaining prompts; DevHub does not force-kill unresponsive processes or discard unsaved work.
+- Projects are stored in `~/Library/Application Support/DevHub/projects.json`. No cloud service or account is used.
+- Display selection currently uses monitor order, so review layouts after rearranging or reconnecting displays.
+
+## Development
+
+```sh
+./scripts/build-app.sh
+swiftc -parse-as-library -swift-version 5 Sources/DevHub/Models.swift Tests/ModelChecks.swift -o /tmp/devhub-checks
+/tmp/devhub-checks
+```
+
+`Package.swift` can also be opened in a compatible Xcode installation. The build script uses the compiler directly to avoid a PackageDescription library mismatch in some Command Line Tools installations. The packaging script creates a locally ad-hoc signed application; it is not a notarized distribution build.

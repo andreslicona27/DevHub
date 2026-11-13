@@ -1,0 +1,126 @@
+import SwiftUI
+typealias StoredState<Value> = SwiftUI.State<Value>
+import AppKit
+
+let accent = Color(red: 0.94, green: 0.20, blue: 0.27)
+let panel = Color(red: 0.075, green: 0.085, blue: 0.105)
+@main struct DevHubApp: App {
+    @StateObject private var store = ProjectStore()
+    @StateObject private var controller = WorkspaceController()
+    var body: some Scene {
+        WindowGroup {
+            Dashboard().environmentObject(store).environmentObject(controller)
+                .preferredColorScheme(.dark).tint(accent)
+                .frame(minWidth: 380, minHeight: 300)
+        }.windowStyle(.hiddenTitleBar).defaultSize(width: 640, height: 520)
+    }
+}
+struct Dashboard: View {
+    @EnvironmentObject var store: ProjectStore
+    @EnvironmentObject var controller: WorkspaceController
+    @StoredState<Project?> private var editing = nil
+    @StoredState<String> private var search = ""
+    @StoredState<Project?> private var deleting = nil
+    var filtered: [Project] { store.projects.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) } }
+    var body: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 12) {
+                HStack {
+                    HStack(spacing: 7) {
+                        brandIcon.frame(width: 22, height: 22)
+                        Text("DEVHUB").font(.system(size: 13, weight: .black, design: .rounded)).tracking(1)
+                    }
+                    Spacer()
+                    Button { editing = Project() } label: { Label("New", systemImage: "plus") }.buttonStyle(.borderedProminent)
+                }
+                if geometry.size.height >= 400 {
+                    HStack(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("WORKSPACE SYSTEM").font(.system(size: 8, design: .monospaced)).tracking(1.5).foregroundStyle(accent)
+                            Text("Your projects. Ready on command.")
+                                .font(.system(size: 21, weight: .bold, design: .rounded))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 4)
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                }
+                HStack(spacing: 0) {
+                    statistic("PROJECTS", value: store.projects.count)
+                    statistic("ACTIVE", value: store.projects.filter { controller.active.contains($0.id) }.count, highlighted: true)
+                    statistic("DISPLAYS", value: controller.screens.count)
+                    statistic("RESOURCES", value: store.projects.reduce(0) { $0 + $1.resources.count })
+                }.padding(.vertical, 11).padding(.horizontal, 4)
+                    .background(panel, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.06)))
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Find a project", text: $search).textFieldStyle(.plain)
+                }.font(.system(size: 11)).padding(9)
+                    .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 7))
+                if store.projects.isEmpty {
+                    Spacer()
+                    Text("Create a project to get started.").foregroundStyle(.secondary)
+                    Button("New project") { editing = Project() }
+                    Spacer()
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 10)], spacing: 10) {
+                            ForEach(filtered) { project in card(project) }
+                        }
+                    }
+                    if filtered.isEmpty { Text("No matching projects.").foregroundStyle(.secondary) }
+                }
+            }.padding(14).background(Color(red: 0.035, green: 0.042, blue: 0.055))
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            controller.refreshActiveProjects(store.projects)
+        }
+        .sheet(item: $editing) { project in ProjectEditor(project: project).environmentObject(store).environmentObject(controller) }
+        .alert("Workspace notice", isPresented: Binding(get: { controller.message != nil || store.error != nil }, set: { if !$0 { controller.message = nil; store.error = nil } })) {
+            Button("OK") { controller.message = nil; store.error = nil }
+        } message: { Text(controller.message ?? store.error ?? "") }
+        .confirmationDialog("Delete this project configuration?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Delete project", role: .destructive) { if let deleting { store.remove(deleting) }; deleting = nil }
+        } message: { Text("Open windows will stay open.") }
+    }
+    private func statistic(_ title: String, value: Int, highlighted: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(String(format: "%02d", value))
+                .font(.system(size: 22, weight: .medium, design: .monospaced))
+                .foregroundStyle(highlighted ? accent : .primary)
+                .contentTransition(.numericText())
+            Text(title).font(.system(size: 8, design: .monospaced)).tracking(0.5).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10)
+    }
+    private var brandIcon: some View {
+        Image(nsImage: NSImage(contentsOf: Bundle.main.url(forResource: "DevHub-logo", withExtension: "png") ?? URL(fileURLWithPath: "Assets/DevHub-logo.png")) ?? NSImage())
+            .resizable().scaledToFit().accessibilityLabel("DevHub logo")
+    }
+    func card(_ project: Project) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "square.stack.3d.up.fill").foregroundStyle(accent).padding(10).background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+                Spacer()
+                Text(controller.active.contains(project.id) ? "● ACTIVE" : "○ STANDBY")
+                    .font(.system(size: 8, weight: .medium, design: .monospaced))
+                    .foregroundStyle(controller.active.contains(project.id) ? accent : .secondary)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background((controller.active.contains(project.id) ? accent : Color.white).opacity(0.06), in: Capsule())
+                Menu { Button("Edit project") { editing = project }; Button("Save open windows") { controller.save(project) }; Button("Delete project", role: .destructive) { deleting = project } } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 20)
+            }
+            VStack(alignment: .leading, spacing: 6) { Text(project.name).font(.system(size: 18, weight: .bold, design: .rounded)).lineLimit(1); Text(project.subtitle.isEmpty ? "Personal workspace" : project.subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2) }.frame(maxWidth: .infinity, alignment: .leading)
+            HStack { Label("\(project.resources.count) resources", systemImage: "app.connected.to.app.below.fill"); Spacer(); Text("\(Set(project.resources.map(\.monitor)).count) displays") }.font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+            Rectangle().fill(.white.opacity(0.07)).frame(height: 1)
+            HStack(spacing: 8) {
+                Button { Task { await controller.open(project) } } label: { Label(controller.busy.contains(project.id) ? "Opening" : "Open", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
+                Button { controller.hide(project) } label: { Label("Hide", systemImage: "eye.slash").frame(maxWidth: .infinity) }.buttonStyle(.bordered).disabled(!controller.active.contains(project.id))
+                Button { Task { await controller.close(project) } } label: { Label("Save & close", systemImage: "xmark").frame(maxWidth: .infinity) }.buttonStyle(.bordered).disabled(!controller.active.contains(project.id))
+            }.controlSize(.small).disabled(!controller.busy.isEmpty)
+        }.padding(16)
+        .background(LinearGradient(colors: [panel, panel.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(0.08)))
+        .contentShape(RoundedRectangle(cornerRadius: 15))
+        .onTapGesture { editing = project }
+        .accessibilityAction(named: Text("Edit project")) { editing = project }
+    }
+}
