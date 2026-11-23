@@ -26,6 +26,7 @@ enum Placement: String, Codable, CaseIterable {
 }
 struct Resource: Codable, Identifiable {
     var id = UUID()
+    var isEnabled = true
     var kind: ResourceKind = .application
     var name = ""
     var target = ""
@@ -39,23 +40,76 @@ struct Project: Codable, Identifiable {
     var name = ""
     var subtitle = ""
     var resources: [Resource] = []
+    var isArchived = false
+    var icon = "square.stack.3d.up.fill"
+    static let icons = ["square.stack.3d.up.fill", "terminal.fill", "curlybraces", "globe", "hammer.fill", "paintbrush.fill", "gamecontroller.fill", "sparkles", "brain.head.profile", "camera.fill", "bolt.fill", "leaf.fill"]
+}
+extension Resource {
+    enum CodingKeys: String, CodingKey { case id, isEnabled, kind, name, target, appPath, directory, monitor, placement }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        kind = try c.decode(ResourceKind.self, forKey: .kind)
+        name = try c.decode(String.self, forKey: .name)
+        target = try c.decode(String.self, forKey: .target)
+        appPath = try c.decode(String.self, forKey: .appPath)
+        directory = try c.decode(String.self, forKey: .directory)
+        monitor = try c.decode(Int.self, forKey: .monitor)
+        placement = try c.decode(Placement.self, forKey: .placement)
+    }
+}
+extension Project {
+    enum CodingKeys: String, CodingKey { case id, name, subtitle, resources, isArchived, icon }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        subtitle = try c.decode(String.self, forKey: .subtitle)
+        resources = try c.decode([Resource].self, forKey: .resources)
+        isArchived = try c.decodeIfPresent(Bool.self, forKey: .isArchived) ?? false
+        let savedIcon = try c.decodeIfPresent(String.self, forKey: .icon) ?? Self.icons[0]
+        icon = Self.icons.contains(savedIcon) ? savedIcon : Self.icons[0]
+    }
 }
 @MainActor final class ProjectStore: ObservableObject {
-    @Published var projects: [Project] = []
+    @Published private(set) var projects: [Project] = []
     @Published var error: String?
     private let url: URL
-    init() {
-        url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DevHub/projects.json")
-        do { if FileManager.default.fileExists(atPath: url.path) { projects = try JSONDecoder().decode([Project].self, from: Data(contentsOf: url)) } }
-        catch { self.error = "Could not read saved projects: \(error.localizedDescription)" }
+    private var canWrite = true
+    init(url: URL? = nil) {
+        self.url = url ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DevHub/projects.json")
+        do { if FileManager.default.fileExists(atPath: self.url.path) { projects = try JSONDecoder().decode([Project].self, from: Data(contentsOf: self.url)) } }
+        catch {
+            canWrite = false
+            self.error = "Your saved projects could not be read. Your original file has been kept untouched. Check projects.json in Application Support/DevHub or restore a backup, then reopen DevHub."
+        }
     }
-    func save(_ project: Project) {
-        if let i = projects.firstIndex(where: { $0.id == project.id }) { projects[i] = project } else { projects.append(project) }
-        persist()
+    @discardableResult func save(_ project: Project) -> Bool {
+        var updated = projects
+        if let i = updated.firstIndex(where: { $0.id == project.id }) { updated[i] = project } else { updated.append(project) }
+        return persist(updated)
     }
-    func remove(_ project: Project) { projects.removeAll { $0.id == project.id }; persist() }
-    private func persist() {
-        do { try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true); try JSONEncoder().encode(projects).write(to: url, options: .atomic) }
-        catch { self.error = "Could not save projects: \(error.localizedDescription)" }
+    func remove(_ project: Project) { _ = persist(projects.filter { $0.id != project.id }) }
+    func archive(_ project: Project) { var updated = project; updated.isArchived.toggle(); save(updated) }
+    func move(_ project: Project, by offset: Int) {
+        let peers = projects.indices.filter { projects[$0].isArchived == project.isArchived }
+        guard let position = peers.firstIndex(where: { projects[$0].id == project.id }), peers.indices.contains(position + offset) else { return }
+        var updated = projects
+        updated.swapAt(peers[position], peers[position + offset])
+        _ = persist(updated)
+    }
+    private func persist(_ updated: [Project]) -> Bool {
+        guard canWrite else { error = "Save is unavailable until your existing project file can be read. Restore that file and reopen DevHub; it has not been overwritten."; return false }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(updated).write(to: url, options: .atomic)
+            projects = updated
+            error = nil
+            return true
+        } catch {
+            self.error = "Your changes could not be saved. Check that your disk has free space and that DevHub can write to Application Support/DevHub, then try again. Your previous saved projects are unchanged."
+            return false
+        }
     }
 }

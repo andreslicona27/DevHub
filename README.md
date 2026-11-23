@@ -50,3 +50,13 @@ swiftc -parse-as-library -swift-version 5 Sources/DevHub/Models.swift Tests/Mode
 ```
 
 `Package.swift` can also be opened in a compatible Xcode installation. The build script uses the compiler directly to avoid a PackageDescription library mismatch in some Command Line Tools installations. The packaging script creates a locally ad-hoc signed application; it is not a notarized distribution build.
+
+## Project organization (v0.2)
+
+Use a project's **…** menu to **Archive project**, **Move earlier**, **Move later**, or **Delete project**. Archived configurations stay in the **Archived** tab and can be restored. Archiving and deleting configurations leave running windows and source files untouched. Delete requires confirmation. Manual ordering is saved, works separately within each tab, and is available when search is clear.
+
+The project editor offers twelve project icons. Each resource has an **Active** checkbox: unchecked resources keep their settings but are skipped by Open, Hide, Save, and Save & close, including any already-running window for that resource. Re-enable the resource to manage it again.
+
+Open restores each tracked active resource independently. Already visible windows keep their position and focus; minimized windows are restored and hidden applications are unhidden. Missing resource windows are launched again. Tracking is scoped to the current DevHub session, so keep DevHub running while managing your workspaces.
+
+Problems appear as inline explanations with suggested recovery steps rather than raw system errors or modal error alerts. Failed saves leave the previous saved configuration intact. If the saved file cannot be read, writes are blocked until it is repaired or restored, protecting the original data. App-owned dialogs (for example, a terminal confirmation or a save prompt) still belong to the other application.

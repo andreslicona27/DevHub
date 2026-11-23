@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 @main struct ModelChecks {
-    static func main() throws {
+    @MainActor static func main() throws {
         let screen = CGRect(x: -1920, y: 25, width: 1920, height: 1055)
         for placement in Placement.allCases {
             let rect = placement.rect(in: screen)
@@ -23,6 +23,43 @@ import Foundation
         let data = try JSONEncoder().encode([project])
         let restored = try JSONDecoder().decode([Project].self, from: data)[0]
         precondition(restored.id == project.id && restored.resources[0].target == resource.target && restored.resources[0].placement == .bottom && restored.resources[0].monitor == 2)
-        print("Passed: layout bounds, half-screen edges, negative monitor coordinates, and project persistence round trip.")
+        // Old project files have no archive, icon, or resource-enabled fields.
+        var legacy = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+        legacy[0].removeValue(forKey: "isArchived")
+        legacy[0].removeValue(forKey: "icon")
+        var oldResources = legacy[0]["resources"] as! [[String: Any]]
+        oldResources[0].removeValue(forKey: "isEnabled")
+        legacy[0]["resources"] = oldResources
+        let migrated = try JSONDecoder().decode([Project].self, from: JSONSerialization.data(withJSONObject: legacy))[0]
+        precondition(!migrated.isArchived && migrated.resources[0].isEnabled && Project.icons.contains(migrated.icon))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("projects.json")
+        let store = ProjectStore(url: file)
+        var first = project
+        first.resources[0].isEnabled = false
+        first.icon = "bolt.fill"
+        let second = Project(name: "Second")
+        let third = Project(name: "Third")
+        precondition(store.save(first) && store.save(second) && store.save(third))
+        store.archive(second)
+        store.move(third, by: -1)
+        precondition(store.projects.map(\.id) == [third.id, second.id, first.id])
+        let loaded = ProjectStore(url: file)
+        precondition(loaded.projects[1].isArchived && !loaded.projects[2].resources[0].isEnabled && loaded.projects[2].icon == "bolt.fill")
+        loaded.archive(loaded.projects[1])
+        precondition(!loaded.projects[1].isArchived)
+        loaded.remove(third)
+        precondition(ProjectStore(url: file).projects.count == 2)
+        // A failed write must not change the in-memory list or erase a damaged file.
+        let corrupt = directory.appendingPathComponent("broken.json")
+        try Data("broken".utf8).write(to: corrupt)
+        let blocked = ProjectStore(url: corrupt)
+        precondition(!blocked.save(first) && blocked.projects.isEmpty)
+        let original = try String(contentsOf: corrupt, encoding: .utf8)
+        precondition(original == "broken")
+        let unwritable = ProjectStore(url: directory)
+        precondition(!unwritable.save(first) && unwritable.projects.isEmpty)
+        print("Passed: layouts, persistence, legacy migration, archive/restore, manual order, resource toggles, icons, deletion, and failed-save protection.")
     }
 }

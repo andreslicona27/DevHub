@@ -36,13 +36,12 @@ import Darwin
         return AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &role) == .success
     }
     @discardableResult private func liveWindows(_ project: Project) -> [AXUIElement] {
-        var byProcess: [pid_t: [AXUIElement]] = [:]
         let live = (owned[project.id] ?? []).filter { window in
             var pid: pid_t = 0
             guard AXUIElementGetPid(window, &pid) == .success,
                   let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return false }
-            if byProcess[pid] == nil { byProcess[pid] = windows(app) }
-            return byProcess[pid, default: []].contains { CFEqual($0, window) }
+            // Minimized windows are not consistently returned in an application's window list.
+            return isOpen(window)
         }
         owned[project.id] = live
         if live.isEmpty { active.remove(project.id) } else { active.insert(project.id) }
@@ -51,6 +50,36 @@ import Darwin
     func refreshActiveProjects(_ projects: [Project]) {
         active.formIntersection(Set(projects.map(\.id)))
         for project in projects where active.contains(project.id) { liveWindows(project) }
+    }
+    private func managedWindows(_ project: Project) -> [AXUIElement] {
+        let live = liveWindows(project)
+        return project.resources.filter(\.isEnabled).flatMap { resource in
+            (resourceWindows[project.id]?[resource.id] ?? []).filter { candidate in live.contains { CFEqual($0, candidate) } }
+        }
+    }
+    private func restore(_ window: AXUIElement) -> Bool {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(window, &pid) == .success,
+              let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        let wasHidden = app.isHidden
+        if wasHidden { app.unhide() }
+        var minimized: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized)
+        guard result == .success else { return false }
+        let wasMinimized = (minimized as? Bool) == true
+        // Leave already visible windows in place, without changing focus or layout.
+        guard wasMinimized || wasHidden else { return true }
+        if wasMinimized && AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) != .success { return false }
+        app.activate(options: [])
+        return AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success
+    }
+    private func explanation(_ error: Error) -> String {
+        let value = error as NSError
+        if value.domain == "DevHub" { return value.localizedDescription }
+        if value.domain == "DevHub.Automation" {
+            return "macOS could not complete the app automation. In System Settings → Privacy & Security → Automation, allow DevHub to control Safari or Terminal, then try again. If a dialog is open in that app, finish it first."
+        }
+        return "This resource could not be opened. Check that its application is installed, its file or folder still exists, and its link is valid. Try opening it directly, then retry in DevHub."
     }
     private func appWindows(_ url: URL?) -> [AXUIElement] {
         guard let url else { return [] }
@@ -63,7 +92,7 @@ import Darwin
     @discardableResult private func script(_ source: String) throws -> NSAppleEventDescriptor? {
         var error: NSDictionary?
         let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
-        if let error { throw NSError(domain: "DevHub", code: 1, userInfo: [NSLocalizedDescriptionKey: error[NSAppleScript.errorMessage] as? String ?? "Automation failed"]) }
+        if let error { throw NSError(domain: "DevHub.Automation", code: (error[NSAppleScript.errorNumber] as? Int) ?? 1) }
         return result
     }
     func open(_ project: Project) async {
@@ -72,21 +101,20 @@ import Darwin
             message = "macOS has not granted window control to this copy of DevHub. Move this app to Applications and quit any other copies. In System Settings → Privacy & Security → Accessibility, remove the existing DevHub entry with the minus button, add DevHub from Applications, and enable it. Then quit and reopen DevHub. Current app: \(Bundle.main.bundleURL.path)"
             return
         }
+        guard project.resources.contains(where: \.isEnabled) else { message = "This project has no active resources. Edit the project and check Active beside a resource before opening it."; return }
         let live = liveWindows(project)
         busy.insert(project.id)
         defer { busy.remove(project.id) }
         var tracked = live
         var failures: [String] = []
-        for resource in project.resources {
+        for resource in project.resources where resource.isEnabled {
             let remaining = (resourceWindows[project.id]?[resource.id] ?? []).filter { candidate in
                 live.contains { CFEqual($0, candidate) }
             }
             resourceWindows[project.id, default: [:]][resource.id] = remaining
             if !remaining.isEmpty {
                 for window in remaining {
-                    AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-                    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-                    _ = place(window, resource: resource)
+                    if !restore(window) { failures.append("\(resource.name): the window could not be shown. Finish any open dialog in the app, check Accessibility permission, then press Open again.") }
                 }
                 continue
             }
@@ -105,12 +133,17 @@ import Darwin
             do {
                 switch resource.kind {
                 case .terminal:
+                    if !resource.directory.isEmpty {
+                        var isDirectory: ObjCBool = false
+                        guard FileManager.default.fileExists(atPath: resource.directory, isDirectory: &isDirectory), isDirectory.boolValue else { throw failure("The working folder is missing. Edit this resource and choose an existing folder.") }
+                    }
+                    guard !resource.target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw failure("No command is configured. Edit this resource and enter the command to run.") }
                     let command = (resource.directory.isEmpty ? "" : "cd " + shellQuote(resource.directory) + " && ") + resource.target
                     let token = "DevHub · \(project.name) · \(UUID().uuidString)"
                     let result = try script("tell application \"Terminal\"\nactivate\nset projectTab to do script \(quote(command))\nset custom title of projectTab to \(quote(token))\nreturn tty of projectTab\nend tell")
                     if let tty = result?.stringValue { terminalTTYs[project.id, default: []].append(TerminalSession(tty: tty, token: token, resourceID: resource.id)) }
                 case .website:
-                    guard let url = URL(string: resource.target), ["https", "http", "notion", "spotify"].contains(url.scheme?.lowercased() ?? "") else { throw failure("Enter a valid http, https, notion, or spotify URL") }
+                    guard let url = URL(string: resource.target), ["https", "http", "notion", "spotify"].contains(url.scheme?.lowercased() ?? ""), (!["https", "http"].contains(url.scheme?.lowercased() ?? "") || url.host?.isEmpty == false) else { throw failure("Enter a valid http, https, notion, or spotify URL") }
                     if resource.appPath.isEmpty && ["https", "http"].contains(url.scheme ?? "") {
                         try script("tell application \"Safari\"\nmake new document with properties {URL:\(quote(url.absoluteString))}\nactivate\nend tell")
                     } else if !resource.appPath.isEmpty {
@@ -139,7 +172,7 @@ import Darwin
                     if !tracked.contains(where: { CFEqual($0, window) }) { tracked.append(window) }
                     if !place(window, resource: resource) { failures.append("\(resource.name): this window could not be resized or moved.") }
                 }
-            } catch { failures.append("\(resource.name): \(error.localizedDescription)") }
+            } catch { failures.append("\(resource.name): \(explanation(error))") }
         }
         owned[project.id] = tracked
         if !tracked.isEmpty { active.insert(project.id) }
@@ -170,7 +203,7 @@ import Darwin
         NSRunningApplication(processIdentifier: pid)?.activate(options: [])
         let app = AXUIElementCreateApplication(pid)
         var bar: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar) == .success, let bar else { return }
+        guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar) == .success, let bar, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return }
         func findSave(_ element: AXUIElement, depth: Int) -> Bool {
             guard depth < 5 else { return false }
             var key: CFTypeRef?; var modifiers: CFTypeRef?; var enabled: CFTypeRef?
@@ -188,21 +221,21 @@ import Darwin
         _ = findSave(bar as! AXUIElement, depth: 0)
     }
     private func canSave(_ window: AXUIElement, project: Project) -> Bool {
-        project.resources.filter { $0.kind == .application }.contains { resource in
+        project.resources.filter { $0.isEnabled && $0.kind == .application }.contains { resource in
             (resourceWindows[project.id]?[resource.id] ?? []).contains { CFEqual($0, window) }
         }
     }
     func save(_ project: Project) {
         guard busy.isEmpty else { return }
-        for window in liveWindows(project) where canSave(window, project: project) { requestSave(window) }
+        for window in managedWindows(project) where canSave(window, project: project) { requestSave(window) }
     }
     func hide(_ project: Project) {
         guard busy.isEmpty else { return }
         var failed = false
-        for window in liveWindows(project) {
+        for window in managedWindows(project) {
             if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) != .success { failed = true }
         }
-        if failed { message = "Some open windows could not be hidden." }
+        if failed { message = "Some windows could not be hidden. Finish any open dialogs in those apps and check DevHub’s Accessibility permission, then try Hide again." }
     }
     private func stopForegroundProcess(tty: String) throws {
         // macOS does not allow tcgetpgrp on another process's controlling terminal.
@@ -224,18 +257,18 @@ import Darwin
             return group
         })
         for group in groups {
-            if Darwin.kill(-group, SIGTERM) != 0 && errno != ESRCH { throw failure("Could not stop a terminal command: \(String(cString: strerror(errno)))") }
+            if Darwin.kill(-group, SIGTERM) != 0 && errno != ESRCH { throw failure("The terminal command could not be stopped. Open its Terminal window and stop the command there before closing it.") }
         }
     }
     func close(_ project: Project) async {
         guard busy.isEmpty else { return }
         busy.insert(project.id)
         defer { busy.remove(project.id) }
-        let live = liveWindows(project)
+        let live = managedWindows(project)
         guard !live.isEmpty else { return }
         var failures: [String] = []
         // Only target terminal sessions created by this project, never unrelated terminals.
-        for session in terminalTTYs[project.id] ?? [] {
+        for session in terminalTTYs[project.id] ?? [] where project.resources.contains(where: { $0.id == session.resourceID && $0.isEnabled }) {
             let tty = session.tty
             do {
                 let exists = try script("tell application \"Terminal\"\nrepeat with w in windows\nrepeat with t in tabs of w\nif tty of t is \(quote(tty)) and custom title of t is \(quote(session.token)) then return true\nend repeat\nend repeat\nreturn false\nend tell")?.booleanValue == true
@@ -244,7 +277,7 @@ import Darwin
                 try? await Task.sleep(for: .milliseconds(100))
                 let closed = try script("tell application \"Terminal\"\nrepeat with w in windows\nrepeat with t in tabs of w\nif tty of t is \(quote(tty)) and custom title of t is \(quote(session.token)) then\nif (count of tabs of w) is 1 then\nclose w\nreturn true\nelse\nreturn false\nend if\nend if\nend repeat\nend repeat\nreturn true\nend tell")?.booleanValue == true
                 if !closed { failures.append("A project terminal now shares a window with other tabs. Its command was stopped; close that tab manually to keep your other tabs open.") }
-            } catch { failures.append("Terminal: \(error.localizedDescription)") }
+            } catch { failures.append("Terminal: \(explanation(error))") }
         }
         for window in live where isOpen(window) {
             var pid: pid_t = 0
@@ -257,8 +290,10 @@ import Darwin
             AXUIElementCopyAttributeValue(window, "AXSheets" as CFString, &sheets)
             if !(sheets as? [AXUIElement] ?? []).isEmpty { continue }
             var button: CFTypeRef?
-            if AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button) == .success, let button {
-                if AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) != .success { failures.append("A window could not be closed.") }
+            if AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &button) == .success, let button, CFGetTypeID(button) == AXUIElementGetTypeID() {
+                if AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) != .success { failures.append("A window could not be closed. Finish any save prompt or open dialog in that app, then try again.") }
+            } else if isOpen(window) {
+                failures.append("An app does not offer a controllable close button. Close its project window directly in that app.")
             }
         }
         liveWindows(project)

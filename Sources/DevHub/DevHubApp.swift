@@ -20,8 +20,9 @@ struct Dashboard: View {
     @EnvironmentObject var controller: WorkspaceController
     @StoredState<Project?> private var editing = nil
     @StoredState<String> private var search = ""
+    @StoredState<Bool> private var showArchived = false
     @StoredState<Project?> private var deleting = nil
-    var filtered: [Project] { store.projects.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) } }
+    var filtered: [Project] { store.projects.filter { $0.isArchived == showArchived && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) } }
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 12) {
@@ -52,6 +53,16 @@ struct Dashboard: View {
                 }.padding(.vertical, 11).padding(.horizontal, 4)
                     .background(panel, in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.06)))
+                Picker("Project collection", selection: $showArchived) {
+                    Text("Projects").tag(false)
+                    Text("Archived").tag(true)
+                }.pickerStyle(.segmented)
+                if let notice = controller.message ?? store.error {
+                    HStack(alignment: .top) {
+                        Text(notice).font(.system(size: 12)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Dismiss") { controller.message = nil; store.error = nil }
+                    }.padding(12).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Find a project", text: $search).textFieldStyle(.plain)
@@ -68,7 +79,7 @@ struct Dashboard: View {
                             ForEach(filtered) { project in card(project) }
                         }
                     }
-                    if filtered.isEmpty { Text("No matching projects.").foregroundStyle(.secondary) }
+                    if filtered.isEmpty { Text(search.isEmpty ? (showArchived ? "No archived projects. Archive a project from its menu to keep it here." : "No projects here. Create one or restore a project from Archived.") : "No matching projects.").font(.caption).foregroundStyle(.secondary) }
                 }
             }.padding(14).background(Color(red: 0.035, green: 0.042, blue: 0.055))
         }
@@ -76,12 +87,9 @@ struct Dashboard: View {
             controller.refreshActiveProjects(store.projects)
         }
         .sheet(item: $editing) { project in ProjectEditor(project: project).environmentObject(store).environmentObject(controller) }
-        .alert("Workspace notice", isPresented: Binding(get: { controller.message != nil || store.error != nil }, set: { if !$0 { controller.message = nil; store.error = nil } })) {
-            Button("OK") { controller.message = nil; store.error = nil }
-        } message: { Text(controller.message ?? store.error ?? "") }
         .confirmationDialog("Delete this project configuration?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete project", role: .destructive) { if let deleting { store.remove(deleting) }; deleting = nil }
-        } message: { Text("Open windows will stay open.") }
+        } message: { Text("This permanently removes the project configuration. Open windows and your project files will stay untouched. Use Archive if you might need this configuration later.") }
     }
     private func statistic(_ title: String, value: Int, highlighted: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -99,17 +107,26 @@ struct Dashboard: View {
     func card(_ project: Project) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Image(systemName: "square.stack.3d.up.fill").foregroundStyle(accent).padding(10).background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
+                Image(systemName: project.icon).foregroundStyle(accent).padding(10).background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
                 Spacer()
                 Text(controller.active.contains(project.id) ? "● ACTIVE" : "○ STANDBY")
                     .font(.system(size: 8, weight: .medium, design: .monospaced))
                     .foregroundStyle(controller.active.contains(project.id) ? accent : .secondary)
                     .padding(.horizontal, 8).padding(.vertical, 5)
                     .background((controller.active.contains(project.id) ? accent : Color.white).opacity(0.06), in: Capsule())
-                Menu { Button("Edit project") { editing = project }; Button("Save open windows") { controller.save(project) }; Button("Delete project", role: .destructive) { deleting = project } } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 20)
+                Menu {
+                    Button("Edit project") { editing = project }
+                    Button("Save open windows") { controller.save(project) }
+                    Divider()
+                    Button("Move earlier") { store.move(project, by: -1) }.disabled(filtered.first?.id == project.id || !search.isEmpty)
+                    Button("Move later") { store.move(project, by: 1) }.disabled(filtered.last?.id == project.id || !search.isEmpty)
+                    Button(project.isArchived ? "Restore project" : "Archive project") { store.archive(project) }
+                    Divider()
+                    Button("Delete project", role: .destructive) { deleting = project }
+                } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 20)
             }
             VStack(alignment: .leading, spacing: 6) { Text(project.name).font(.system(size: 18, weight: .bold, design: .rounded)).lineLimit(1); Text(project.subtitle.isEmpty ? "Personal workspace" : project.subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2) }.frame(maxWidth: .infinity, alignment: .leading)
-            HStack { Label("\(project.resources.count) resources", systemImage: "app.connected.to.app.below.fill"); Spacer(); Text("\(Set(project.resources.map(\.monitor)).count) displays") }.font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+            HStack { Label("\(project.resources.filter(\.isEnabled).count)/\(project.resources.count) enabled", systemImage: "app.connected.to.app.below.fill"); Spacer(); Text("\(Set(project.resources.filter(\.isEnabled).map(\.monitor)).count) displays") }.font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
             Rectangle().fill(.white.opacity(0.07)).frame(height: 1)
             HStack(spacing: 8) {
                 Button { Task { await controller.open(project) } } label: { Label(controller.busy.contains(project.id) ? "Opening" : "Open", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
