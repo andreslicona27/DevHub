@@ -3,11 +3,29 @@ import SwiftUI
 
 enum ResourceKind: String, Codable, CaseIterable { case application = "Application", website = "Website", terminal = "Terminal" }
 enum Placement: String, Codable, CaseIterable {
+    case leftThird = "Left third", centerThird = "Center third", rightThird = "Right third"
+    case topThird = "Top third", middleThird = "Middle third", bottomThird = "Bottom third"
+    case leftTwoThirds = "Left two thirds", rightTwoThirds = "Right two thirds"
+    case topTwoThirds = "Top two thirds", bottomTwoThirds = "Bottom two thirds"
     case floating = "Small floating window"
     case full = "Fill screen", left = "Left half", right = "Right half", top = "Top half", bottom = "Bottom half", topLeft = "Top left", topRight = "Top right", bottomLeft = "Bottom left", bottomRight = "Bottom right"
     func rect(in frame: CGRect) -> CGRect {
         var r = frame
         switch self {
+        case .leftThird, .centerThird, .rightThird:
+            r.size.width = frame.width / 3
+            let index: CGFloat = self == .leftThird ? 0 : (self == .centerThird ? 1 : 2)
+            r.origin.x += index * r.width
+        case .topThird, .middleThird, .bottomThird:
+            r.size.height = frame.height / 3
+            let index: CGFloat = self == .topThird ? 0 : (self == .middleThird ? 1 : 2)
+            r.origin.y += index * r.height
+        case .leftTwoThirds, .rightTwoThirds:
+            r.size.width = frame.width * 2 / 3
+            if self == .rightTwoThirds { r.origin.x += frame.width / 3 }
+        case .topTwoThirds, .bottomTwoThirds:
+            r.size.height = frame.height * 2 / 3
+            if self == .bottomTwoThirds { r.origin.y += frame.height / 3 }
         case .floating:
             r.size = CGSize(width: min(720, frame.width * 0.6), height: min(520, frame.height * 0.65))
             r.origin = CGPoint(x: frame.midX - r.width / 2, y: frame.midY - r.height / 2)
@@ -99,6 +117,19 @@ extension Project {
         updated.swapAt(peers[position], peers[position + offset])
         _ = persist(updated)
     }
+    /// Move to the target's slot while keeping other collections in place.
+    @discardableResult func moveProject(_ id: UUID, to target: UUID) -> Bool {
+        guard id != target, let source = projects.first(where: { $0.id == id }),
+              let destination = projects.first(where: { $0.id == target }), source.isArchived == destination.isArchived else { return false }
+        let slots = projects.indices.filter { projects[$0].isArchived == source.isArchived }
+        var peers = slots.map { projects[$0] }
+        guard let from = peers.firstIndex(where: { $0.id == id }), let to = peers.firstIndex(where: { $0.id == target }) else { return false }
+        let moved = peers.remove(at: from)
+        peers.insert(moved, at: to)
+        var updated = projects
+        for (index, slot) in slots.enumerated() { updated[slot] = peers[index] }
+        return persist(updated)
+    }
     private func persist(_ updated: [Project]) -> Bool {
         guard canWrite else { error = "Save is unavailable until your existing project file can be read. Restore that file and reopen DevHub; it has not been overwritten."; return false }
         do {
@@ -112,4 +143,15 @@ extension Project {
             return false
         }
     }
+}
+
+/// Session activity is a user-controlled lifecycle, independent of AX availability.
+struct WorkspaceSessions {
+    private(set) var active: Set<UUID> = []
+    private(set) var hidden: Set<UUID> = []
+    mutating func opened(_ id: UUID) { active.insert(id); hidden.remove(id) }
+    mutating func hid(_ id: UUID) { if active.contains(id) { hidden.insert(id) } }
+    mutating func showed(_ id: UUID) { hidden.remove(id) }
+    mutating func closed(_ id: UUID) { active.remove(id); hidden.remove(id) }
+    mutating func retain(_ ids: Set<UUID>) { active.formIntersection(ids); hidden.formIntersection(ids) }
 }

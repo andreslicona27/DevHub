@@ -22,6 +22,10 @@ struct Dashboard: View {
     @StoredState<String> private var search = ""
     @StoredState<Bool> private var showArchived = false
     @StoredState<Project?> private var deleting = nil
+    @StoredState<String?> private var dropTarget = nil
+    @StoredState<UUID?> private var draggedProject = nil
+    @StoredState<CGSize> private var dragOffset = .zero
+    @StoredState<[UUID: CGRect]> private var cardFrames = [:]
     var filtered: [Project] { store.projects.filter { $0.isArchived == showArchived && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) } }
     var body: some View {
         GeometryReader { geometry in
@@ -83,6 +87,8 @@ struct Dashboard: View {
                 }
             }.padding(14).background(Color(red: 0.035, green: 0.042, blue: 0.055))
         }
+        .coordinateSpace(name: "projectGrid")
+        .onPreferenceChange(ProjectCardFrames.self) { cardFrames = $0 }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             controller.refreshActiveProjects(store.projects)
         }
@@ -107,6 +113,20 @@ struct Dashboard: View {
     func card(_ project: Project) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
+                Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.secondary)
+                    .frame(width: 24, height: 28).contentShape(Rectangle())
+                    .help("Drag this grip onto another project to change its position")
+                    .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("projectGrid"))
+                        .onChanged { value in
+                            draggedProject = project.id
+                            dragOffset = value.translation
+                            dropTarget = cardFrames.first { $0.key != project.id && $0.value.contains(value.location) }?.key.uuidString
+                        }
+                        .onEnded { value in
+                            let target = cardFrames.first { $0.key != project.id && $0.value.contains(value.location) }?.key
+                            if let target { _ = store.moveProject(project.id, to: target) }
+                            draggedProject = nil; dropTarget = nil; dragOffset = .zero
+                        })
                 Image(systemName: project.icon).foregroundStyle(accent).padding(10).background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
                 Spacer()
                 Text(controller.active.contains(project.id) ? "● ACTIVE" : "○ STANDBY")
@@ -125,19 +145,29 @@ struct Dashboard: View {
                     Button("Delete project", role: .destructive) { deleting = project }
                 } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).frame(width: 20)
             }
-            VStack(alignment: .leading, spacing: 6) { Text(project.name).font(.system(size: 18, weight: .bold, design: .rounded)).lineLimit(1); Text(project.subtitle.isEmpty ? "Personal workspace" : project.subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2) }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6) { Text(project.name).font(.system(size: 18, weight: .bold, design: .rounded)).lineLimit(1); Text(project.subtitle.isEmpty ? "Personal workspace" : project.subtitle).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2) }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).onTapGesture { editing = project }
             HStack { Label("\(project.resources.filter(\.isEnabled).count)/\(project.resources.count) enabled", systemImage: "app.connected.to.app.below.fill"); Spacer(); Text("\(Set(project.resources.filter(\.isEnabled).map(\.monitor)).count) displays") }.font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
             Rectangle().fill(.white.opacity(0.07)).frame(height: 1)
             HStack(spacing: 8) {
-                Button { Task { await controller.open(project) } } label: { Label(controller.busy.contains(project.id) ? "Opening" : "Open", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent)
-                Button { controller.hide(project) } label: { Label("Hide", systemImage: "eye.slash").frame(maxWidth: .infinity) }.buttonStyle(.bordered).disabled(!controller.active.contains(project.id))
+                Button { Task { await controller.open(project) } } label: { Label(controller.busy.contains(project.id) ? "Opening" : "Open", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).disabled(controller.active.contains(project.id))
+                Button { if controller.hidden.contains(project.id) { controller.show(project) } else { controller.hide(project) } } label: { Label(controller.hidden.contains(project.id) ? "Show" : "Hide", systemImage: controller.hidden.contains(project.id) ? "eye" : "eye.slash").frame(maxWidth: .infinity) }.buttonStyle(.bordered).disabled(!controller.active.contains(project.id))
                 Button { Task { await controller.close(project) } } label: { Label("Save & close", systemImage: "xmark").frame(maxWidth: .infinity) }.buttonStyle(.bordered).disabled(!controller.active.contains(project.id))
             }.controlSize(.small).disabled(!controller.busy.isEmpty)
         }.padding(16)
         .background(LinearGradient(colors: [panel, panel.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 13))
         .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 13).stroke(dropTarget == project.id.uuidString ? accent : .clear, lineWidth: 2))
         .contentShape(RoundedRectangle(cornerRadius: 15))
-        .onTapGesture { editing = project }
+        .background(GeometryReader { geometry in
+            Color.clear.preference(key: ProjectCardFrames.self, value: [project.id: geometry.frame(in: .named("projectGrid"))])
+        })
+        .offset(draggedProject == project.id ? dragOffset : .zero)
+        .zIndex(draggedProject == project.id ? 1 : 0)
         .accessibilityAction(named: Text("Edit project")) { editing = project }
     }
+}
+
+private struct ProjectCardFrames: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue(), uniquingKeysWith: { _, new in new }) }
 }

@@ -21,11 +21,11 @@ Choose **New project**, give it a name, and add resources:
 - **Website:** enter a web URL or a supported deep link (such as a Notion page). Web links open a new Safari window by default. You can choose another application, but it may reuse a window or tab.
 - **Terminal:** enter a shell command and optionally select its working directory. Each resource runs in a new Terminal window. Commands execute as your user; enter commands you trust.
 
-Click a project card to edit it. The Open, Hide, and Save & Close buttons control its windows.
+Click a project name or choose Edit project from its menu to edit it. Drag its grip onto another project to move it directly to that position. The Open, Hide/Show, and Save & Close buttons control its windows.
 
 Choose a connected monitor and a window position. Small floating window opens a compact, centered window; applications can enforce a larger minimum size, and it does not stay above other windows. Fill screen uses the visible display area rather than entering macOS full-screen mode. Disconnected monitor selections fall back to the first display.
 
-**Open** launches resources and positions new accessible windows. Pressing Open again restores windows that remain open and relaunches missing resources, so closing one resource does not prevent it from opening next time. **Hide** and **Save & Close** check whether tracked windows still exist before acting. **Save & Close** requests each application’s standard Save command, then normal window closure. Save As, conflicts, and unsaved documents can still require your input; Save applies only to Application resources with an enabled standard Save command, excluding Terminal even if chosen as an application. Terminal resources and Website links never receive Save. Save applies to the current document in each tracked window, not every background tab. The project menu also has **Save open windows**.
+**Open** launches resources and positions new accessible windows. Open is disabled while a project session is active to prevent duplicate launches. Hide changes to Show after hiding windows. Show only restores tracked windows; it never launches resources again. End the session with Save & Close before opening a fresh session. **Hide** and **Save & Close** check whether tracked windows still exist before acting. **Save & Close** requests each application’s standard Save command, then normal window closure. Save As, conflicts, and unsaved documents can still require your input; Save applies only to Application resources with an enabled standard Save command, excluding Terminal even if chosen as an application. Terminal resources and Website links never receive Save. Save applies to the current document in each tracked window, not every background tab. The project menu also has **Save open windows**.
 
 For Terminal sessions created during this DevHub session, Save & Close verifies the session identity, sends SIGTERM to its foreground process group, and closes its window. If other tabs have been added to the same window, the command is stopped but the window is left open to preserve those tabs. Terminal may still ask for confirmation. Background or detached processes are not guaranteed to stop. Unrelated terminal sessions are excluded.
 
@@ -57,6 +57,16 @@ Use a project's **…** menu to **Archive project**, **Move earlier**, **Move la
 
 The project editor offers twelve project icons. Each resource has an **Active** checkbox: unchecked resources keep their settings but are skipped by Open, Hide, Save, and Save & close, including any already-running window for that resource. Re-enable the resource to manage it again.
 
-Open restores each tracked active resource independently. Already visible windows keep their position and focus; minimized windows are restored and hidden applications are unhidden. Missing resource windows are launched again. Tracking is scoped to the current DevHub session, so keep DevHub running while managing your workspaces.
+Show restores each tracked active resource independently. Already visible windows keep their position and focus; minimized windows are restored and hidden applications are unhidden. Show does not relaunch missing resource windows. Tracking is scoped to the current DevHub session, so keep DevHub running while managing your workspaces.
 
 Problems appear as inline explanations with suggested recovery steps rather than raw system errors or modal error alerts. Failed saves leave the previous saved configuration intact. If the saved file cannot be read, writes are blocked until it is repaired or restored, protecting the original data. App-owned dialogs (for example, a terminal confirmation or a save prompt) still belong to the other application.
+
+## Layouts and session controls (v0.3)
+
+Drag a card by its grip and drop it on another card to move to that position. The order is saved on drop, and works in search results too; archived and current projects stay in their own collections. The menu's Move earlier/later actions remain available for keyboard use.
+
+Position now includes left/center/right thirds, top/middle/bottom thirds, and left/right/top/bottom two-thirds layouts. The preview shows the selected region. Applications may enforce minimum window sizes.
+
+Active status belongs to the session opened through DevHub, independent of temporary macOS Accessibility failures during screen lock or wake. It remains active until Save & Close finishes; pending save dialogs, inaccessible windows, and disabled resources with running windows keep the session active. Manually closing a window does not re-enable Open: finish the session through Save & Close. This state lasts while DevHub is running; quitting DevHub still ends its tracking.
+
+GitHub access is independent of the desktop app. If the saved CLI login has expired, run `gh auth login --hostname github.com --git-protocol https --web`, finish authorization, then run `gh auth setup-git` and `git push origin main`. No access token should be stored in this repository.

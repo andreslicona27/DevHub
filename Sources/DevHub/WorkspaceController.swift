@@ -3,7 +3,9 @@ import ApplicationServices
 import Darwin
 
 @MainActor final class WorkspaceController: ObservableObject {
-    @Published var active: Set<UUID> = []
+    @Published private var sessions = WorkspaceSessions()
+    var active: Set<UUID> { sessions.active }
+    var hidden: Set<UUID> { sessions.hidden }
     @Published var busy: Set<UUID> = []
     @Published var message: String?
     @Published var screens = NSScreen.screens
@@ -38,18 +40,35 @@ import Darwin
     @discardableResult private func liveWindows(_ project: Project) -> [AXUIElement] {
         let live = (owned[project.id] ?? []).filter { window in
             var pid: pid_t = 0
-            guard AXUIElementGetPid(window, &pid) == .success,
-                  let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return false }
-            // Minimized windows are not consistently returned in an application's window list.
-            return isOpen(window)
+            // Screen lock and wake can temporarily make AX unavailable. Keep handles
+            // unless the owning process exited or macOS explicitly invalidated them.
+            if AXUIElementGetPid(window, &pid) == .success,
+               NSRunningApplication(processIdentifier: pid)?.isTerminated != false { return false }
+            var role: CFTypeRef?
+            return AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &role) != .invalidUIElement
         }
         owned[project.id] = live
-        if live.isEmpty { active.remove(project.id) } else { active.insert(project.id) }
         return live
     }
     func refreshActiveProjects(_ projects: [Project]) {
-        active.formIntersection(Set(projects.map(\.id)))
-        for project in projects where active.contains(project.id) { liveWindows(project) }
+        // Activity ends only through Close, never because the screen locked.
+        sessions.retain(Set(projects.map(\.id)))
+        guard trusted else { return }
+        for project in projects where active.contains(project.id) {
+            let windows = managedWindows(project)
+            guard !windows.isEmpty else { continue }
+            var hasHidden = false
+            var allReadable = true
+            for window in windows {
+                var minimized: CFTypeRef?
+                var pid: pid_t = 0
+                if AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized) != .success { allReadable = false; continue }
+                if (minimized as? Bool) == true { hasHidden = true }
+                if AXUIElementGetPid(window, &pid) == .success, NSRunningApplication(processIdentifier: pid)?.isHidden == true { hasHidden = true }
+            }
+            if hasHidden { sessions.hid(project.id) }
+            else if allReadable { sessions.showed(project.id) }
+        }
     }
     private func managedWindows(_ project: Project) -> [AXUIElement] {
         let live = liveWindows(project)
@@ -96,7 +115,8 @@ import Darwin
         return result
     }
     func open(_ project: Project) async {
-        guard busy.isEmpty else { message = "Wait for the current workspace to finish opening."; return }
+        guard busy.isEmpty else { message = "Wait for the current workspace operation to finish."; return }
+        guard !active.contains(project.id) else { message = "This project is already active. Use Show to restore hidden windows, or Save & close before opening a new session."; return }
         guard trusted else {
             message = "macOS has not granted window control to this copy of DevHub. Move this app to Applications and quit any other copies. In System Settings → Privacy & Security → Accessibility, remove the existing DevHub entry with the minus button, add DevHub from Applications, and enable it. Then quit and reopen DevHub. Current app: \(Bundle.main.bundleURL.path)"
             return
@@ -106,6 +126,7 @@ import Darwin
         busy.insert(project.id)
         defer { busy.remove(project.id) }
         var tracked = live
+        var launched = false
         var failures: [String] = []
         for resource in project.resources where resource.isEnabled {
             let remaining = (resourceWindows[project.id]?[resource.id] ?? []).filter { candidate in
@@ -159,6 +180,7 @@ import Darwin
                         _ = try await NSWorkspace.shared.open([URL(fileURLWithPath: resource.target)], withApplicationAt: URL(fileURLWithPath: resource.appPath), configuration: config)
                     }
                 }
+                launched = true
                 var added: [AXUIElement] = []
                 for attempt in 0..<60 {
                     if attempt > 0 { try await Task.sleep(for: .milliseconds(50)) }
@@ -175,7 +197,7 @@ import Darwin
             } catch { failures.append("\(resource.name): \(explanation(error))") }
         }
         owned[project.id] = tracked
-        if !tracked.isEmpty { active.insert(project.id) }
+        if launched || !tracked.isEmpty { sessions.opened(project.id) }
         if !failures.isEmpty { message = failures.joined(separator: "\n\n") }
     }
     private func failure(_ text: String) -> NSError { NSError(domain: "DevHub", code: 1, userInfo: [NSLocalizedDescriptionKey: text]) }
@@ -229,12 +251,27 @@ import Darwin
         guard busy.isEmpty else { return }
         for window in managedWindows(project) where canSave(window, project: project) { requestSave(window) }
     }
-    func hide(_ project: Project) {
-        guard busy.isEmpty else { return }
+    func show(_ project: Project) {
+        guard busy.isEmpty, active.contains(project.id) else { return }
+        guard trusted else { message = "Window control is unavailable. Unlock your Mac and check DevHub’s Accessibility permission, then try Show again."; return }
+        let windows = managedWindows(project)
         var failed = false
-        for window in managedWindows(project) {
-            if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) != .success { failed = true }
+        for window in windows { if !restore(window) { failed = true } }
+        if failed || windows.isEmpty {
+            message = "Some project windows could not be shown. Unlock your Mac, finish any open app dialogs, and try Show again. If you closed the windows manually, use Save & close to end this session before opening it again."
+        } else { sessions.showed(project.id) }
+    }
+    func hide(_ project: Project) {
+        guard busy.isEmpty, active.contains(project.id) else { return }
+        guard trusted else { message = "Window control is unavailable. Unlock your Mac and check DevHub’s Accessibility permission, then try Hide again."; return }
+        let windows = managedWindows(project)
+        var failed = false
+        var didHide = false
+        for window in windows {
+            if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) != .success { failed = true } else { didHide = true }
         }
+        if didHide { sessions.hid(project.id) }
+        if windows.isEmpty { message = "No controllable project windows are available. Use Save & close to end this session if the windows were closed manually." }
         if failed { message = "Some windows could not be hidden. Finish any open dialogs in those apps and check DevHub’s Accessibility permission, then try Hide again." }
     }
     private func stopForegroundProcess(tty: String) throws {
@@ -262,10 +299,10 @@ import Darwin
     }
     func close(_ project: Project) async {
         guard busy.isEmpty else { return }
+        guard trusted else { message = "Window control is unavailable. Unlock your Mac and check DevHub’s Accessibility permission before closing this project."; return }
         busy.insert(project.id)
         defer { busy.remove(project.id) }
         let live = managedWindows(project)
-        guard !live.isEmpty else { return }
         var failures: [String] = []
         // Only target terminal sessions created by this project, never unrelated terminals.
         for session in terminalTTYs[project.id] ?? [] where project.resources.contains(where: { $0.id == session.resourceID && $0.isEnabled }) {
@@ -296,7 +333,16 @@ import Darwin
                 failures.append("An app does not offer a controllable close button. Close its project window directly in that app.")
             }
         }
-        liveWindows(project)
+        try? await Task.sleep(for: .milliseconds(300))
+        let remaining = liveWindows(project)
+        if remaining.isEmpty && failures.isEmpty {
+            sessions.closed(project.id)
+            terminalTTYs.removeValue(forKey: project.id)
+            resourceWindows.removeValue(forKey: project.id)
+            if live.isEmpty { message = "The DevHub session has ended. Any windows the app could not track may still be open; close those directly in their apps." }
+        } else if failures.isEmpty {
+            message = "Some project windows are still open. Finish their save or close dialogs, then press Save & close again. Inactive resources are left untouched; re-enable them to close their windows through DevHub."
+        }
         if !failures.isEmpty { message = failures.joined(separator: "\n") }
     }
 }
