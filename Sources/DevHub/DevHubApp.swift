@@ -121,8 +121,15 @@ struct Dashboard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Image(systemName: project.icon).font(.system(size: 20)).foregroundStyle(accent)
+                Spacer()
+                Text(controller.active.contains(project.id) ? "● ACTIVE" : "○ STANDBY")
+                    .font(.system(size: 8, weight: .medium, design: .monospaced))
+                    .foregroundStyle(controller.active.contains(project.id) ? accent : .secondary)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background((controller.active.contains(project.id) ? accent : Color.white).opacity(0.06), in: Capsule())
+                Image(systemName: "line.3.horizontal").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     .frame(width: 24, height: 28).contentShape(Rectangle())
-                    .help("Drag this icon onto another project to change its position")
+                    .help("Click and drag to move this project")
                     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("projectGrid"))
                         .onChanged { value in
                             draggedProject = project.id
@@ -134,12 +141,7 @@ struct Dashboard: View {
                             if let target { _ = store.moveProject(project.id, to: target) }
                             draggedProject = nil; dropTarget = nil; dragOffset = .zero
                         })
-                Spacer()
-                Text(controller.active.contains(project.id) ? "● ACTIVE" : "○ STANDBY")
-                    .font(.system(size: 8, weight: .medium, design: .monospaced))
-                    .foregroundStyle(controller.active.contains(project.id) ? accent : .secondary)
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .background((controller.active.contains(project.id) ? accent : Color.white).opacity(0.06), in: Capsule())
+                    .accessibilityLabel("Move project")
                 Menu {
                     Button("Edit project") { editing = project }
                     Button("Save open windows") { controller.save(project) }

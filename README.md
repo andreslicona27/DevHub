@@ -21,7 +21,7 @@ Choose **New project**, give it a name, and add resources:
 - **Website:** enter a web URL or a supported deep link (such as a Notion page). Web links open a new Safari window by default. You can choose another application, but it may reuse a window or tab.
 - **Terminal:** enter a shell command and optionally select its working directory. Each resource runs in a new Terminal window. Commands execute as your user; enter commands you trust.
 
-Click a project name or choose Edit project from its menu to edit it. Drag its icon onto another project to move it directly to that position. The Open, Hide/Show, and Save & Close buttons control its windows.
+Click a project name or choose Edit project from its menu to edit it. Drag its move handle beside the three-dot menu onto another project to move it directly to that position. The Open, Hide/Show, and Save & Close buttons control its windows.
 
 Choose a connected monitor and a window position. Small floating window opens a compact, centered window; applications can enforce a larger minimum size, and it does not stay above other windows. Fill screen uses the visible display area rather than entering macOS full-screen mode. Disconnected monitor selections fall back to the first display.
 
@@ -63,7 +63,7 @@ Problems appear as inline explanations with suggested recovery steps rather than
 
 ## Layouts and session controls (v0.3)
 
-Drag a card by its project icon and drop it on another card to move to that position. The order is saved on drop, and works in search results too; archived and current projects stay in their own collections. Drag the project icon on the left to reorder cards; no extra move actions are shown in the menu.
+Drag a card by its move handle beside the three-dot menu and drop it on another card to move to that position. The order is saved on drop, and works in search results too; archived and current projects stay in their own collections. Drag the move handle on the right to reorder cards; no extra move actions are shown in the menu.
 
 Position now includes left/center/right thirds, top/middle/bottom thirds, and left/right/top/bottom two-thirds layouts. The preview shows the selected region. Applications may enforce minimum window sizes.
 
