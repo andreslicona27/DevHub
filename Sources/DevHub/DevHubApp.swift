@@ -122,11 +122,6 @@ struct Dashboard: View {
             HStack {
                 Image(systemName: project.icon).font(.system(size: 20)).foregroundStyle(accent)
                 Spacer()
-                Text(controller.active.contains(project.id) ? "● ACTIVE" : "○ STANDBY")
-                    .font(.system(size: 8, weight: .medium, design: .monospaced))
-                    .foregroundStyle(controller.active.contains(project.id) ? accent : .secondary)
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .background((controller.active.contains(project.id) ? accent : Color.white).opacity(0.06), in: Capsule())
                 Image(systemName: "line.3.horizontal").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     .frame(width: 24, height: 28).contentShape(Rectangle())
                     .help("Click and drag to move this project")
