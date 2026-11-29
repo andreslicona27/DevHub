@@ -52,6 +52,7 @@ struct Resource: Codable, Identifiable {
     var directory = ""
     var monitor = 0
     var placement: Placement = .full
+    var savedLayout: SavedWindowLayout? = nil
 }
 struct Project: Codable, Identifiable {
     var id = UUID()
@@ -63,7 +64,7 @@ struct Project: Codable, Identifiable {
     static let icons = ["square.stack.3d.up.fill", "terminal.fill", "curlybraces", "globe", "hammer.fill", "paintbrush.fill", "gamecontroller.fill", "sparkles", "brain.head.profile", "camera.fill", "bolt.fill", "leaf.fill"]
 }
 extension Resource {
-    enum CodingKeys: String, CodingKey { case id, isEnabled, kind, name, target, appPath, directory, monitor, placement }
+    enum CodingKeys: String, CodingKey { case id, isEnabled, kind, name, target, appPath, directory, monitor, placement, savedLayout }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
@@ -75,6 +76,8 @@ extension Resource {
         directory = try c.decode(String.self, forKey: .directory)
         monitor = try c.decode(Int.self, forKey: .monitor)
         placement = try c.decode(Placement.self, forKey: .placement)
+        savedLayout = try c.decodeIfPresent(SavedWindowLayout.self, forKey: .savedLayout)
+        if savedLayout?.isValid == false { throw DecodingError.dataCorruptedError(forKey: .savedLayout, in: c, debugDescription: "Invalid saved layout") }
     }
 }
 extension Project {
@@ -130,6 +133,7 @@ extension Project {
         for (index, slot) in slots.enumerated() { updated[slot] = peers[index] }
         return persist(updated)
     }
+    @discardableResult func saveAll(_ updated: [Project]) -> Bool { persist(updated) }
     private func persist(_ updated: [Project]) -> Bool {
         guard canWrite else { error = "Save is unavailable until your existing project file can be read. Restore that file and reopen DevHub; it has not been overwritten."; return false }
         do {
@@ -154,4 +158,24 @@ struct WorkspaceSessions {
     mutating func showed(_ id: UUID) { hidden.remove(id) }
     mutating func closed(_ id: UUID) { active.remove(id); hidden.remove(id) }
     mutating func retain(_ ids: Set<UUID>) { active.formIntersection(ids); hidden.formIntersection(ids) }
+}
+
+struct SavedWindowLayout: Codable, Equatable {
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+    var isValid: Bool {
+        [x, y, width, height].allSatisfy(\.isFinite) && x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= 1.00001 && y + height <= 1.00001
+    }
+    init(rect: CGRect, screen: CGRect) {
+        let clipped = rect.intersection(screen)
+        x = (clipped.minX - screen.minX) / screen.width
+        y = (clipped.minY - screen.minY) / screen.height
+        width = clipped.width / screen.width
+        height = clipped.height / screen.height
+    }
+    func rect(in screen: CGRect) -> CGRect {
+        CGRect(x: screen.minX + x * screen.width, y: screen.minY + y * screen.height, width: width * screen.width, height: height * screen.height)
+    }
 }

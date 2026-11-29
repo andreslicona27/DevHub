@@ -13,6 +13,7 @@ import Darwin
     private var terminalTTYs: [UUID: [TerminalSession]] = [:]
     private var resourceWindows: [UUID: [UUID: [AXUIElement]]] = [:]
     private var owned: [UUID: [AXUIElement]] = [:]
+    private var currentProjectID: UUID?
     init() {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.screens = NSScreen.screens }
@@ -197,9 +198,76 @@ import Darwin
             } catch { failures.append("\(resource.name): \(explanation(error))") }
         }
         owned[project.id] = tracked
-        if launched || !tracked.isEmpty { sessions.opened(project.id) }
+        if launched || !tracked.isEmpty { sessions.opened(project.id); currentProjectID = project.id }
         if !failures.isEmpty { message = failures.joined(separator: "\n\n") }
     }
+    func performShortcut(_ action: String, projects: [Project]) async {
+        guard busy.isEmpty else { message = "A workspace operation is still running. Try the shortcut again when it finishes."; return }
+        let available = projects.filter { !$0.isArchived }
+        let current = available.first { $0.id == currentProjectID } ?? available.first { active.contains($0.id) }
+        if action == "toggle" {
+            guard let current else { message = "Open a project before using Hide / Show current project."; return }
+            if hidden.contains(current.id) { show(current) } else { hide(current) }
+            return
+        }
+        let target: Project?
+        if action.hasPrefix("project:"), let id = UUID(uuidString: String(action.dropFirst(8))) {
+            target = available.first { $0.id == id }
+        } else if action == "next" || action == "previous" {
+            if let index = available.firstIndex(where: { $0.id == current?.id }) {
+                let offset = action == "next" ? 1 : -1
+                target = available[(index + offset + available.count) % available.count]
+            } else { target = action == "next" ? available.first : available.last }
+        } else { return }
+        guard let target else { message = "Create or restore a project before using this shortcut."; return }
+        guard trusted else { message = "Enable DevHub in System Settings → Privacy & Security → Accessibility before switching project windows."; return }
+        if current?.id != target.id, let current, active.contains(current.id), !hidden.contains(current.id) {
+            // Do not open a second workspace over windows that failed to hide.
+            guard hide(current) else { return }
+        }
+        if active.contains(target.id) { show(target) }
+        else { await open(target) }
+        if !active.contains(target.id), let current, hidden.contains(current.id) { show(current) }
+    }
+
+    func captureLayout(_ project: Project, store: ProjectStore) {
+        guard busy.isEmpty else { message = "Wait until the workspace operation finishes before capturing a layout."; return }
+        guard trusted, !screens.isEmpty else { message = "Connect a display and enable DevHub’s Accessibility permission before capturing a layout."; return }
+        guard var updated = store.projects.first(where: { $0.id == project.id }) else { return }
+        let live = liveWindows(project)
+        var captured = 0
+        var skipped: [String] = []
+        let displayFrames = screens.map { screen in
+            let frame = screen.visibleFrame
+            return CGRect(x: frame.minX, y: screens[0].frame.maxY - frame.maxY, width: frame.width, height: frame.height)
+        }
+        for index in updated.resources.indices where updated.resources[index].isEnabled {
+            let resource = updated.resources[index]
+            let candidates = (resourceWindows[project.id]?[resource.id] ?? []).filter { candidate in live.contains { CFEqual($0, candidate) } }
+            guard candidates.count == 1, let window = candidates.first else { skipped.append(resource.name); continue }
+            var position: CFTypeRef?; var sizeValue: CFTypeRef?; var minimized: CFTypeRef?
+            AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized)
+            guard (minimized as? Bool) == false,
+                  AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
+                  AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeValue) == .success,
+                  let position, let sizeValue, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(sizeValue) == AXValueGetTypeID() else { skipped.append(resource.name); continue }
+            var point = CGPoint.zero; var size = CGSize.zero
+            guard AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(sizeValue as! AXValue, .cgSize, &size), size.width > 0, size.height > 0 else { skipped.append(resource.name); continue }
+            let rect = CGRect(origin: point, size: size)
+            func area(_ frame: CGRect) -> CGFloat { let overlap = rect.intersection(frame); return overlap.isNull ? 0 : overlap.width * overlap.height }
+            guard let monitor = displayFrames.indices.max(by: { area(displayFrames[$0]) < area(displayFrames[$1]) }), area(displayFrames[monitor]) > 0 else { skipped.append(resource.name); continue }
+            let layout = SavedWindowLayout(rect: rect, screen: displayFrames[monitor])
+            guard layout.isValid else { skipped.append(resource.name); continue }
+            updated.resources[index].monitor = monitor
+            updated.resources[index].savedLayout = layout
+            captured += 1
+        }
+        guard captured > 0 else { message = "No layout could be captured. Show this project's windows first. Each active resource needs exactly one window opened and tracked by DevHub."; return }
+        guard store.save(updated) else { return }
+        message = "Captured and saved \(captured) window positions for \(updated.name). They will be used next time you open the project."
+        if !skipped.isEmpty { message = (message ?? "") + " Unchanged: \(skipped.joined(separator: ", ")). Show their windows or use one window per resource, then capture again." }
+    }
+
     private func failure(_ text: String) -> NSError { NSError(domain: "DevHub", code: 1, userInfo: [NSLocalizedDescriptionKey: text]) }
     private func place(_ window: AXUIElement, resource: Resource) -> Bool {
         guard !screens.isEmpty else { return false }
@@ -207,7 +275,7 @@ import Darwin
         let primaryHeight = screens[0].frame.maxY
         let f = screen.visibleFrame
         let axFrame = CGRect(x: f.minX, y: primaryHeight - f.maxY, width: f.width, height: f.height)
-        let rect = resource.placement.rect(in: axFrame)
+        let rect = resource.savedLayout?.rect(in: axFrame) ?? resource.placement.rect(in: axFrame)
         var point = rect.origin; var size = rect.size
         guard let p = AXValueCreate(.cgPoint, &point), let s = AXValueCreate(.cgSize, &size) else { return false }
         AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
@@ -259,20 +327,21 @@ import Darwin
         for window in windows { if !restore(window) { failed = true } }
         if failed || windows.isEmpty {
             message = "Some project windows could not be shown. Unlock your Mac, finish any open app dialogs, and try Show again. If you closed the windows manually, use Save & close to end this session before opening it again."
-        } else { sessions.showed(project.id) }
+        } else { sessions.showed(project.id); currentProjectID = project.id }
     }
-    func hide(_ project: Project) {
-        guard busy.isEmpty, active.contains(project.id) else { return }
-        guard trusted else { message = "Window control is unavailable. Unlock your Mac and check DevHub’s Accessibility permission, then try Hide again."; return }
+    @discardableResult func hide(_ project: Project) -> Bool {
+        guard busy.isEmpty, active.contains(project.id) else { return false }
+        guard trusted else { message = "Window control is unavailable. Unlock your Mac and check DevHub’s Accessibility permission, then try Hide again."; return false }
         let windows = managedWindows(project)
         var failed = false
         var didHide = false
         for window in windows {
             if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) != .success { failed = true } else { didHide = true }
         }
-        if didHide { sessions.hid(project.id) }
+        if didHide { sessions.hid(project.id); currentProjectID = project.id }
         if windows.isEmpty { message = "No controllable project windows are available. Use Save & close to end this session if the windows were closed manually." }
         if failed { message = "Some windows could not be hidden. Finish any open dialogs in those apps and check DevHub’s Accessibility permission, then try Hide again." }
+        return !failed && !windows.isEmpty
     }
     private func stopForegroundProcess(tty: String) throws {
         // macOS does not allow tcgetpgrp on another process's controlling terminal.
@@ -337,6 +406,7 @@ import Darwin
         let remaining = liveWindows(project)
         if remaining.isEmpty && failures.isEmpty {
             sessions.closed(project.id)
+            if currentProjectID == project.id { currentProjectID = nil }
             terminalTTYs.removeValue(forKey: project.id)
             resourceWindows.removeValue(forKey: project.id)
             if live.isEmpty { message = "The DevHub session has ended. Any windows the app could not track may still be open; close those directly in their apps." }

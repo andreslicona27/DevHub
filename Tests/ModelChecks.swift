@@ -91,6 +91,47 @@ import Foundation
         precondition(!sessions.hidden.contains(d.id))
         sessions.retain([])
         precondition(sessions.active.isEmpty)
+        // Captured layouts use normalized monitor coordinates and survive resolution changes.
+        let capturedRect = CGRect(x: screen.minX + 120, y: screen.minY + 80, width: 900, height: 600)
+        let layout = SavedWindowLayout(rect: capturedRect, screen: screen)
+        precondition(layout.isValid && layout.rect(in: screen) == capturedRect)
+        let doubledScreen = CGRect(x: 0, y: 0, width: screen.width * 2, height: screen.height * 2)
+        let doubled = layout.rect(in: doubledScreen)
+        precondition(abs(doubled.width - 1800) < 0.001 && abs(doubled.minX - 240) < 0.001)
+        var capturedProject = first
+        capturedProject.resources[0].savedLayout = layout
+        let backup = ProjectBackup(projects: [capturedProject, second])
+        let backupData = try backup.data()
+        let decoded = try ProjectBackup.read(backupData)
+        precondition(decoded.projects[0].resources[0].savedLayout == layout)
+        let legacyBackup = try ProjectBackup.read(data)
+        precondition(legacyBackup.projects.count == 1)
+        let beforeImport = store.projects.count
+        precondition(store.importCopies(decoded))
+        precondition(store.projects.count == beforeImport + 2)
+        let copies = Array(store.projects.suffix(2))
+        precondition(copies[0].id != capturedProject.id && copies[0].resources[0].id != capturedProject.resources[0].id)
+        precondition(copies[0].name != first.name && copies[0].resources[0].savedLayout == layout)
+        precondition(Set(store.projects.map(\.id)).count == store.projects.count)
+        precondition(Set(store.projects.map(\.name)).count == store.projects.count)
+        func rejectsBackup(_ data: Data) {
+            do { _ = try ProjectBackup.read(data); preconditionFailure("Invalid backup must be rejected") } catch {}
+        }
+        rejectsBackup(Data("not a backup".utf8))
+        var future = backup
+        future.formatVersion = 99
+        rejectsBackup(try future.data())
+        rejectsBackup(try ProjectBackup(projects: [first, first]).data())
+        rejectsBackup(Data(repeating: 32, count: 10_000_001))
+        let defaultShortcut = ShortcutBinding()
+        precondition(defaultShortcut.isValid && defaultShortcut.label == "⌃⌘A")
+        var invalidShortcut = defaultShortcut
+        invalidShortcut.command = false; invalidShortcut.control = false
+        precondition(!invalidShortcut.isValid)
+        invalidShortcut.command = true; invalidShortcut.keyCode = 999
+        precondition(!invalidShortcut.isValid)
+        let restoredShortcut = try JSONDecoder().decode(ShortcutBinding.self, from: JSONEncoder().encode(defaultShortcut))
+        precondition(restoredShortcut == defaultShortcut)
         // A failed write must not change the in-memory list or erase a damaged file.
         let corrupt = directory.appendingPathComponent("broken.json")
         try Data("broken".utf8).write(to: corrupt)
@@ -100,6 +141,6 @@ import Foundation
         precondition(original == "broken")
         let unwritable = ProjectStore(url: directory)
         precondition(!unwritable.save(first) && unwritable.projects.isEmpty)
-        print("Passed: thirds layouts, drag reorder in both directions, session lock/wake lifecycle, persistence, migration, archive/restore, resource toggles, icons, deletion, and failed-save protection.")
+        print("Passed: captured layouts, backup round trip/import copies/invalid-file rejection, shortcut validation, thirds layouts, drag reorder in both directions, session lock/wake lifecycle, persistence, migration, archive/restore, resource toggles, icons, deletion, and failed-save protection.")
     }
 }

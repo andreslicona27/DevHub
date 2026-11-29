@@ -7,17 +7,23 @@ let panel = Color(red: 0.075, green: 0.085, blue: 0.105)
 @main struct DevHubApp: App {
     @StateObject private var store = ProjectStore()
     @StateObject private var controller = WorkspaceController()
+    @StateObject private var shortcuts = ShortcutManager()
     var body: some Scene {
         WindowGroup {
-            Dashboard().environmentObject(store).environmentObject(controller)
+            Dashboard().environmentObject(store).environmentObject(controller).environmentObject(shortcuts)
+                .onAppear {
+                    shortcuts.onAction = { action in Task { await controller.performShortcut(action, projects: store.projects) } }
+                }
                 .preferredColorScheme(.dark).tint(accent)
                 .frame(minWidth: 380, minHeight: 300)
         }.windowStyle(.hiddenTitleBar).defaultSize(width: 640, height: 520)
+        Settings { AppSettings().environmentObject(store).environmentObject(shortcuts) }
     }
 }
 struct Dashboard: View {
     @EnvironmentObject var store: ProjectStore
     @EnvironmentObject var controller: WorkspaceController
+    @EnvironmentObject var shortcuts: ShortcutManager
     @StoredState<Project?> private var editing = nil
     @StoredState<String> private var search = ""
     @StoredState<Bool> private var showArchived = false
@@ -36,6 +42,7 @@ struct Dashboard: View {
                         Text("DEVHUB").font(.system(size: 13, weight: .black, design: .rounded)).tracking(1)
                     }
                     Spacer()
+                    SettingsLink { Image(systemName: "gearshape").accessibilityLabel("Settings") }.buttonStyle(.plain).help("Settings, shortcuts, and backups")
                     Button { editing = Project() } label: { Label("New", systemImage: "plus") }.buttonStyle(.borderedProminent)
                 }
                 if geometry.size.height >= 400 {
@@ -92,6 +99,7 @@ struct Dashboard: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             controller.refreshActiveProjects(store.projects)
         }
+        .onReceive(store.$projects) { projects in if store.error == nil { shortcuts.synchronize(projects: projects) } }
         .sheet(item: $editing) { project in ProjectEditor(project: project).environmentObject(store).environmentObject(controller) }
         .confirmationDialog("Delete this project configuration?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete project", role: .destructive) { if let deleting { store.remove(deleting) }; deleting = nil }
@@ -137,6 +145,7 @@ struct Dashboard: View {
                 Menu {
                     Button("Edit project") { editing = project }
                     Button("Save open windows") { controller.save(project) }
+                    Button("Capture current layout") { controller.captureLayout(project, store: store) }.disabled(!controller.active.contains(project.id) || !controller.busy.isEmpty)
                     Divider()
                     Button("Move earlier") { store.move(project, by: -1) }.disabled(filtered.first?.id == project.id || !search.isEmpty)
                     Button("Move later") { store.move(project, by: 1) }.disabled(filtered.last?.id == project.id || !search.isEmpty)

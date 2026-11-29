@@ -45,7 +45,7 @@ The dashboard starts at 640 × 520 and can shrink to 380 × 300. The top statist
 
 ```sh
 ./scripts/build-app.sh
-swiftc -parse-as-library -swift-version 5 Sources/DevHub/Models.swift Tests/ModelChecks.swift -o /tmp/devhub-checks
+swiftc -parse-as-library -swift-version 5 Sources/DevHub/Models.swift Sources/DevHub/Backups.swift Sources/DevHub/Shortcuts.swift Tests/ModelChecks.swift -o /tmp/devhub-checks
 /tmp/devhub-checks
 ```
 
@@ -70,3 +70,15 @@ Position now includes left/center/right thirds, top/middle/bottom thirds, and le
 Active status belongs to the session opened through DevHub, independent of temporary macOS Accessibility failures during screen lock or wake. It remains active until Save & Close finishes; pending save dialogs, inaccessible windows, and disabled resources with running windows keep the session active. Manually closing a window does not re-enable Open: finish the session through Save & Close. This state lasts while DevHub is running; quitting DevHub still ends its tracking.
 
 GitHub access is independent of the desktop app. If the saved CLI login has expired, run `gh auth login --hostname github.com --git-protocol https --web`, finish authorization, then run `gh auth setup-git` and `git push origin main`. No access token should be stored in this repository.
+
+## Layout capture, shortcuts, and backups (v0.4)
+
+**Capture current layout:** open a project through DevHub, arrange its windows manually, and choose **… → Capture current layout** on the project card. DevHub saves the display and exact visible-area bounds for each enabled resource with one tracked, non-minimized window. Captured geometry scales with the display's available size; portions outside the display are clipped. Missing, minimized, or ambiguous windows are skipped and listed in the notice, preserving their previous settings. The editor shows a captured-layout preview; choose another preset or **Clear capture** to return to preset positioning. Capture does not enumerate untracked app windows or change Spaces.
+
+**Settings:** use the gear in the dashboard or **DevHub → Settings…** (Command-comma). Choose modifier keys and a key, then press **Assign**. Shortcuts are unassigned by default. Available actions are next project, previous project, current-project Hide/Show, and direct switching to a named project. They are registered as global hotkeys while DevHub is running; window actions still need Accessibility permission. Keys refer to physical key positions with US-layout labels. Include Command or Control. Duplicate assignments and unavailable system combinations show an explanation, preserving the old binding. **Remove** unregisters a shortcut. Shortcuts for deleted or archived projects are removed; assign again after restoring a project.
+
+Switching hides the last project you interacted with in DevHub and shows the target. An inactive target is opened once; active targets are only restored. Switching does not terminate processes or save and close the previous project. If hiding fails, switching stops with a description; if launching the target fails completely, DevHub attempts to restore the previous project. Secure keyboard entry or macOS-reserved shortcuts may prevent global shortcuts in some contexts.
+
+**Export / Import:** in Settings, export every project configuration into a JSON backup. It includes resource commands and paths, icons, archive status, manual order, enabled flags, and captured layouts. Source files, installed applications, running sessions, and this Mac's shortcut preferences are not included. Keep backups in a location you trust. Import validates the file and shows a preview before adding projects as copies with new IDs and non-conflicting names. It never replaces existing projects, opens applications, or runs commands. Existing raw `projects.json` files can also be imported. Invalid, unsupported-version, and oversized files are rejected without changing current settings. Review resource paths before opening an imported project on another Mac.
+
+Launch dependencies remain unimplemented. A future version should use bounded, asynchronous readiness checks, show the failed resource and recovery options, and keep cancellation available rather than waiting indefinitely.

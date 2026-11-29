@@ -60,8 +60,11 @@ struct ProjectEditor: View {
                                     ForEach(Array(controller.screens.enumerated()), id: \.offset) { i, s in Text("\(i + 1) · \(s.localizedName)").tag(i) }
                                     if !controller.screens.indices.contains(resource.monitor) { Text("Disconnected · falls back to display 1").tag(resource.monitor) }
                                 }
-                                Picker("Position", selection: $resource.placement) { ForEach(Placement.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                                LayoutPreview(placement: resource.placement).frame(width: 66, height: 43)
+                                Picker("Position", selection: $resource.placement) { ForEach(Placement.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.onChange(of: resource.placement) { resource.savedLayout = nil }
+                                LayoutPreview(placement: resource.placement, savedLayout: resource.savedLayout).frame(width: 66, height: 43)
+                            }
+                            if resource.savedLayout != nil {
+                                HStack { Text("Captured layout overrides the preset position.").font(.caption).foregroundStyle(.secondary); Spacer(); Button("Clear capture") { resource.savedLayout = nil } }
                             }
                         }.textFieldStyle(.roundedBorder).padding(18).background(panel, in: RoundedRectangle(cornerRadius: 12))
                     }
@@ -81,9 +84,11 @@ struct ProjectEditor: View {
 }
 struct LayoutPreview: View {
     let placement: Placement
+    var savedLayout: SavedWindowLayout? = nil
     var body: some View {
         GeometryReader { proxy in
-            let rect = placement.rect(in: CGRect(origin: .zero, size: proxy.size))
+            let frame = CGRect(origin: .zero, size: proxy.size)
+            let rect = savedLayout?.rect(in: frame) ?? placement.rect(in: frame)
             ZStack(alignment: .topLeading) { RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.4)); Rectangle().fill(accent.opacity(0.6)).frame(width: max(0, rect.width - 4), height: max(0, rect.height - 4)).offset(x: rect.minX + 2, y: rect.minY + 2) }.overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.2)))
         }
     }
