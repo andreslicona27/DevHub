@@ -120,9 +120,9 @@ struct Dashboard: View {
     func card(_ project: Project) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.secondary)
+                Image(systemName: project.icon).font(.system(size: 20)).foregroundStyle(accent)
                     .frame(width: 24, height: 28).contentShape(Rectangle())
-                    .help("Drag this grip onto another project to change its position")
+                    .help("Drag this icon onto another project to change its position")
                     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("projectGrid"))
                         .onChanged { value in
                             draggedProject = project.id
@@ -134,7 +134,6 @@ struct Dashboard: View {
                             if let target { _ = store.moveProject(project.id, to: target) }
                             draggedProject = nil; dropTarget = nil; dragOffset = .zero
                         })
-                Image(systemName: project.icon).foregroundStyle(accent).padding(10).background(accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 9))
                 Spacer()
                 Text(controller.active.contains(project.id) ? "● ACTIVE" : "○ STANDBY")
                     .font(.system(size: 8, weight: .medium, design: .monospaced))
@@ -146,8 +145,6 @@ struct Dashboard: View {
                     Button("Save open windows") { controller.save(project) }
                     Button("Capture current layout") { controller.captureLayout(project, store: store) }.disabled(!controller.active.contains(project.id) || !controller.busy.isEmpty)
                     Divider()
-                    Button("Move earlier") { store.move(project, by: -1) }.disabled(filtered.first?.id == project.id || !search.isEmpty)
-                    Button("Move later") { store.move(project, by: 1) }.disabled(filtered.last?.id == project.id || !search.isEmpty)
                     Button(project.isArchived ? "Restore project" : "Archive project") { store.archive(project) }
                     Divider()
                     Button("Delete project", role: .destructive) { deleting = project }
