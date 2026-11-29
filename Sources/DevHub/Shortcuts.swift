@@ -22,6 +22,7 @@ struct ShortcutBinding: Codable, Equatable {
 }
 
 @MainActor final class ShortcutManager: ObservableObject {
+    static let supportedActions: Set<String> = ["next", "previous", "toggle"]
     @Published private(set) var bindings: [String: ShortcutBinding] = [:]
     @Published var message: String?
     var onAction: ((String) -> Void)?
@@ -67,8 +68,9 @@ struct ShortcutBinding: Codable, Equatable {
                 message = "Saved shortcuts could not be read. Set them again here; your project configurations are unchanged."
                 return
             }
-            bindings = saved
-            for (action, binding) in saved.sorted(by: { $0.key < $1.key }) {
+            bindings = saved.filter { Self.supportedActions.contains($0.key) }
+            persist()
+            for (action, binding) in bindings.sorted(by: { $0.key < $1.key }) {
                 if !binding.isValid || !register(binding, action: action) { message = "Some saved shortcuts could not be activated. Another app or macOS may use those keys. Choose another combination and press Assign." }
             }
         }
@@ -91,6 +93,7 @@ struct ShortcutBinding: Codable, Equatable {
         return true
     }
     func assign(_ binding: ShortcutBinding, action: String) {
+        guard Self.supportedActions.contains(action) else { return }
         guard handler != nil else { message = "Global shortcuts are unavailable. Reopen DevHub and try again."; return }
         guard binding.isValid else { message = "Include Command or Control and choose a key. This keeps normal typing available in your other apps."; return }
         guard !bindings.contains(where: { $0.key != action && $0.value == binding }) else { message = "That combination is already assigned in DevHub. Remove its other assignment or choose different keys."; return }
@@ -108,9 +111,5 @@ struct ShortcutBinding: Codable, Equatable {
     }
     private func persist() {
         if let data = try? JSONEncoder().encode(bindings) { defaults.set(data, forKey: storageKey) }
-    }
-    func synchronize(projects: [Project]) {
-        let allowed = Set(["next", "previous", "toggle"] + projects.filter { !$0.isArchived }.map { "project:\($0.id.uuidString)" })
-        for action in Array(bindings.keys) where !allowed.contains(action) { remove(action) }
     }
 }

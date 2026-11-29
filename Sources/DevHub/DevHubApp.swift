@@ -99,7 +99,6 @@ struct Dashboard: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             controller.refreshActiveProjects(store.projects)
         }
-        .onReceive(store.$projects) { projects in if store.error == nil { shortcuts.synchronize(projects: projects) } }
         .sheet(item: $editing) { project in ProjectEditor(project: project).environmentObject(store).environmentObject(controller) }
         .confirmationDialog("Delete this project configuration?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete project", role: .destructive) { if let deleting { store.remove(deleting) }; deleting = nil }

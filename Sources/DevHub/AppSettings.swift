@@ -13,14 +13,11 @@ struct AppSettings: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("Keyboard shortcuts").font(.headline)
-                    Text("Work from any app while DevHub is running. Switching hides the current project and shows the target, opening it only if inactive. Command or Control is required. Keys refer to physical keyboard positions (shown using US labels).").font(.caption).foregroundStyle(.secondary)
+                    Text("Work from any app while DevHub is running. Switching hides the current project and shows the next or previous open project. It never launches inactive projects. Command or Control is required. Keys refer to physical keyboard positions (shown using US labels).").font(.caption).foregroundStyle(.secondary)
                     if let message = shortcuts.message { Text(message).font(.caption).textSelection(.enabled) }
-                    ShortcutRow(action: "next", title: "Switch to next project")
-                    ShortcutRow(action: "previous", title: "Switch to previous project")
+                    ShortcutRow(action: "next", title: "Next open project")
+                    ShortcutRow(action: "previous", title: "Previous open project")
                     ShortcutRow(action: "toggle", title: "Hide / show current project")
-                    ForEach(store.projects.filter { !$0.isArchived }) { project in
-                        ShortcutRow(action: "project:\(project.id.uuidString)", title: "Switch to \(project.name)")
-                    }
                     Divider()
                     Text("Project backups").font(.headline)
                     Text("Export includes every project's resources, commands, paths, icons, order, and captured layouts, including archived projects. It does not include source files, installed apps, or this Mac's shortcuts. Keep the file somewhere you trust.").font(.caption).foregroundStyle(.secondary)

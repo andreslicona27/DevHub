@@ -203,31 +203,25 @@ import Darwin
     }
     func performShortcut(_ action: String, projects: [Project]) async {
         guard busy.isEmpty else { message = "A workspace operation is still running. Try the shortcut again when it finishes."; return }
-        let available = projects.filter { !$0.isArchived }
+        let available = projects.filter { active.contains($0.id) }
         let current = available.first { $0.id == currentProjectID } ?? available.first { active.contains($0.id) }
         if action == "toggle" {
             guard let current else { message = "Open a project before using Hide / Show current project."; return }
             if hidden.contains(current.id) { show(current) } else { hide(current) }
             return
         }
-        let target: Project?
-        if action.hasPrefix("project:"), let id = UUID(uuidString: String(action.dropFirst(8))) {
-            target = available.first { $0.id == id }
-        } else if action == "next" || action == "previous" {
-            if let index = available.firstIndex(where: { $0.id == current?.id }) {
-                let offset = action == "next" ? 1 : -1
-                target = available[(index + offset + available.count) % available.count]
-            } else { target = action == "next" ? available.first : available.last }
-        } else { return }
-        guard let target else { message = "Create or restore a project before using this shortcut."; return }
+        guard action == "next" || action == "previous" else { return }
+        guard let id = sessions.cycleTarget(projects: projects, current: current?.id, forward: action == "next"),
+              let target = available.first(where: { $0.id == id }) else {
+            message = "Open a project first. These shortcuts only cycle between projects that are already open."
+            return
+        }
         guard trusted else { message = "Enable DevHub in System Settings → Privacy & Security → Accessibility before switching project windows."; return }
         if current?.id != target.id, let current, active.contains(current.id), !hidden.contains(current.id) {
             // Do not open a second workspace over windows that failed to hide.
             guard hide(current) else { return }
         }
-        if active.contains(target.id) { show(target) }
-        else { await open(target) }
-        if !active.contains(target.id), let current, hidden.contains(current.id) { show(current) }
+        show(target)
     }
 
     func captureLayout(_ project: Project, store: ProjectStore) {

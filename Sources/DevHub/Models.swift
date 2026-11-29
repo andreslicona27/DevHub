@@ -153,6 +153,12 @@ extension Project {
 struct WorkspaceSessions {
     private(set) var active: Set<UUID> = []
     private(set) var hidden: Set<UUID> = []
+    func cycleTarget(projects: [Project], current: UUID?, forward: Bool) -> UUID? {
+        let open = projects.map(\.id).filter { active.contains($0) }
+        guard !open.isEmpty else { return nil }
+        guard let current, let index = open.firstIndex(of: current) else { return forward ? open.first : open.last }
+        return open[(index + (forward ? 1 : -1) + open.count) % open.count]
+    }
     mutating func opened(_ id: UUID) { active.insert(id); hidden.remove(id) }
     mutating func hid(_ id: UUID) { if active.contains(id) { hidden.insert(id) } }
     mutating func showed(_ id: UUID) { hidden.remove(id) }
