@@ -16,7 +16,7 @@ let panel = Color(red: 0.075, green: 0.085, blue: 0.105)
                 }
                 .preferredColorScheme(.dark).tint(accent)
                 .frame(minWidth: 380, minHeight: 300)
-        }.windowStyle(.hiddenTitleBar).defaultSize(width: 640, height: 520)
+        }.windowStyle(.titleBar).defaultSize(width: 640, height: 520)
         Settings { AppSettings().environmentObject(store).environmentObject(shortcuts) }
     }
 }
@@ -37,11 +37,15 @@ struct Dashboard: View {
         GeometryReader { geometry in
             VStack(spacing: 12) {
                 HStack {
-                    HStack(spacing: 7) {
-                        brandIcon.frame(width: 22, height: 22)
-                        Text("DEVHUB").font(.system(size: 13, weight: .black, design: .rounded)).tracking(1)
+                    HStack {
+                        HStack(spacing: 7) {
+                            brandIcon.frame(width: 22, height: 22)
+                            Text("DEVHUB").font(.system(size: 13, weight: .black, design: .rounded)).tracking(1)
+                        }
+                        Spacer()
+                    }.contentShape(Rectangle()).onTapGesture(count: 2) {
+                        performTitlebarDoubleClick()
                     }
-                    Spacer()
                     SettingsLink { Image(systemName: "gearshape").accessibilityLabel("Settings") }.buttonStyle(.plain).help("Settings, shortcuts, and backups")
                     Button { editing = Project() } label: { Label("New", systemImage: "plus") }.buttonStyle(.borderedProminent)
                 }
@@ -103,6 +107,15 @@ struct Dashboard: View {
         .confirmationDialog("Delete this project configuration?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete project", role: .destructive) { if let deleting { store.remove(deleting) }; deleting = nil }
         } message: { Text("This permanently removes the project configuration. Open windows and your project files will stay untouched. Use Archive if you might need this configuration later.") }
+    }
+    private func performTitlebarDoubleClick() {
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+        let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
+        switch action.lowercased() {
+        case "minimize": window.performMiniaturize(nil)
+        case "none": break
+        default: window.performZoom(nil)
+        }
     }
     private func statistic(_ title: String, value: Int, highlighted: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
