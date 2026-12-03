@@ -16,7 +16,7 @@ let panel = HubTheme.surface
                 }
                 .preferredColorScheme(.dark).tint(accent)
                 .frame(minWidth: 380, minHeight: 420)
-        }.windowStyle(.titleBar).defaultSize(width: 760, height: 840)
+        }.windowStyle(.hiddenTitleBar).defaultSize(width: 760, height: 840)
         Settings { AppSettings().environmentObject(store).environmentObject(shortcuts) }
     }
 }
@@ -45,10 +45,10 @@ struct Dashboard: View {
                     }.contentShape(Rectangle()).onTapGesture(count: 2) { performTitlebarDoubleClick() }
                     SettingsLink { Image(systemName: "gearshape").font(.system(size: 15)).frame(width: 18, height: 18).accessibilityLabel("Settings") }
                         .buttonStyle(HubButtonStyle(kind: .quiet, compact: true))
-                        .focusable(false).focusEffectDisabled()
+                        .focusEffectDisabled()
                         .help("Settings, shortcuts, and backups · ⌘,")
                     Button { editing = Project() } label: { Label("New project", systemImage: "plus") }
-                        .buttonStyle(HubButtonStyle(kind: .primary, compact: true))
+                        .buttonStyle(HubButtonStyle(compact: true))
                 }
                 if geometry.size.height >= 560 {
                     VStack(alignment: .leading, spacing: 6) {
@@ -104,8 +104,9 @@ struct Dashboard: View {
                     }.scrollIndicators(.hidden)
                 }
             }.padding(inset).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .foregroundStyle(HubTheme.text).background(HubTheme.background)
+                .foregroundStyle(HubTheme.text).background(HubTheme.background.ignoresSafeArea())
         }
+        .background(DashboardWindowPresentation().frame(width: 0, height: 0))
         .coordinateSpace(name: "projectGrid")
         .onPreferenceChange(ProjectCardFrames.self) { cardFrames = $0 }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -118,12 +119,7 @@ struct Dashboard: View {
     }
     private func performTitlebarDoubleClick() {
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
-        let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
-        switch action.lowercased() {
-        case "minimize": window.performMiniaturize(nil)
-        case "none": break
-        default: window.performZoom(nil)
-        }
+        WindowDoubleClick.perform(on: window)
     }
     private var statDivider: some View { Rectangle().fill(HubTheme.border).frame(width: 1, height: 28) }
     private func collectionTab(_ title: String, archived: Bool) -> some View {

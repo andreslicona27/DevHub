@@ -85,4 +85,8 @@ Launch dependencies remain unimplemented. A future version should use bounded, a
 
 ## Interface refresh (v0.5)
 
-The dashboard, project editor, and Settings share a charcoal palette, consistent button and field styles, more readable labels, and simplified spacing. Project and archive tabs include counts, the grid adapts to narrow windows, and empty states explain what to do next. Settings no longer takes automatic keyboard focus when opening the dashboard; Command-comma still opens it. The card's **Close** button continues to perform the same save-and-close operation. The drag handle stays on the right beside the project menu.
+The dashboard, project editor, and Settings share a charcoal palette, consistent button and field styles, more readable labels, and simplified spacing. Project and archive tabs include counts, the grid adapts to narrow windows, and empty states explain what to do next. The dashboard starts with neutral keyboard focus: neither Settings nor New project is automatically focused. New project uses a neutral toolbar style. Command-comma still opens Settings. The card's **Close** button continues to perform the same save-and-close operation. The drag handle stays on the right beside the project menu.
+
+## Neutral window focus (v0.5.1)
+
+The dashboard now supplies a neutral initial responder, rather than allowing macOS to pick the first toolbar control. Existing text editing and intentional mouse focus are preserved. The window header blends into the dark content, without the separate grey title strip or duplicate app title. Double-clicking the empty top bar or app header follows the Mac's configured minimize/zoom action; window controls remain available.
