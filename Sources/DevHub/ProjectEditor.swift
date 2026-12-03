@@ -12,32 +12,43 @@ struct ProjectEditor: View {
         }
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack { VStack(alignment: .leading, spacing: 5) { Text("Workspace configuration").font(.title2.bold()); Text("Define what opens, and where it belongs.").foregroundStyle(.secondary) }; Spacer(); Button("Cancel") { dismiss() } }
-            HStack { TextField("Project name", text: $project.name); TextField("Description (optional)", text: $project.subtitle) }.textFieldStyle(.roundedBorder)
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Project settings").font(.system(size: 23, weight: .semibold))
+                    Text("Your apps, commands, and window layout.").font(.system(size: 13)).foregroundStyle(HubTheme.secondary)
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }.buttonStyle(HubButtonStyle(kind: .quiet, compact: true))
+            }
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 7) { Text("Name").font(.system(size: 12, weight: .medium)); TextField("Project name", text: $project.name) }
+                VStack(alignment: .leading, spacing: 7) { Text("Description").font(.system(size: 12, weight: .medium)); TextField("Optional", text: $project.subtitle) }
+            }.textFieldStyle(HubTextFieldStyle())
             HStack {
-                Text("Project icon").foregroundStyle(.secondary)
+                Text("Project icon").font(.system(size: 12, weight: .medium)).foregroundStyle(HubTheme.secondary)
                 Spacer()
                 ForEach(Project.icons, id: \.self) { symbol in
                     Button { project.icon = symbol } label: {
-                        Image(systemName: symbol).frame(width: 24, height: 24)
+                        Image(systemName: symbol).font(.system(size: 15)).frame(width: 30, height: 30)
                             .foregroundStyle(project.icon == symbol ? accent : .secondary)
                             .background(project.icon == symbol ? accent.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 5))
                     }.buttonStyle(.plain).accessibilityLabel("Choose \(symbol)").accessibilityAddTraits(project.icon == symbol ? .isSelected : [])
                 }
             }
-            if let notice = store.error { Text(notice).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+            if let notice = store.error { Text(notice).font(.system(size: 12)).foregroundStyle(HubTheme.secondary).textSelection(.enabled) }
+            HubSectionTitle(title: "Resources", subtitle: "Choose what opens and where each window belongs.")
             ScrollView {
                 VStack(spacing: 16) {
                     ForEach($project.resources) { $resource in
                         VStack(alignment: .leading, spacing: 13) {
                             HStack {
-                                Toggle("Active", isOn: $resource.isEnabled).toggleStyle(.checkbox)
-                                TextField("Resource name", text: $resource.name).font(.headline)
+                                Toggle("Active", isOn: $resource.isEnabled).font(.system(size: 12)).toggleStyle(.checkbox)
+                                TextField("Resource name", text: $resource.name)
                                 Picker("Type", selection: $resource.kind) { ForEach(ResourceKind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().frame(width: 145)
                                 Button(role: .destructive) { project.resources.removeAll { $0.id == resource.id } } label: { Image(systemName: "trash") }
                             }
-                            if !resource.isEnabled { Text("Inactive — Open, Hide, Save, and Close will skip this resource.").font(.caption).foregroundStyle(.secondary) }
+                            if !resource.isEnabled { Text("Inactive — Open, Hide, Save, and Close will skip this resource.").font(.system(size: 12)).foregroundStyle(HubTheme.secondary) }
                             if resource.kind != .terminal {
                                 HStack {
                                     Text(resource.appPath.isEmpty ? (resource.kind == .website ? "Safari (default for web links)" : "Choose an application") : URL(fileURLWithPath: resource.appPath).deletingPathExtension().lastPathComponent).foregroundStyle(.secondary)
@@ -53,7 +64,7 @@ struct ProjectEditor: View {
                             } else {
                                 TextField("Command, e.g. npm run dev", text: $resource.target).font(.system(.body, design: .monospaced))
                                 HStack { TextField("Working directory (optional)", text: $resource.directory); Button("Browse…") { if let path = pick(directory: true) { resource.directory = path } } }
-                                Text("Runs in a new Terminal window using your shell. Commands run each time a new workspace is opened.").font(.caption).foregroundStyle(.secondary)
+                                Text("Runs in a new Terminal window using your shell. Commands run each time a new workspace is opened.").font(.system(size: 12)).foregroundStyle(HubTheme.secondary)
                             }
                             HStack {
                                 Picker("Monitor", selection: $resource.monitor) {
@@ -64,16 +75,16 @@ struct ProjectEditor: View {
                                 LayoutPreview(placement: resource.placement, savedLayout: resource.savedLayout).frame(width: 66, height: 43)
                             }
                             if resource.savedLayout != nil {
-                                HStack { Text("Captured layout overrides the preset position.").font(.caption).foregroundStyle(.secondary); Spacer(); Button("Clear capture") { resource.savedLayout = nil } }
+                                HStack { Text("Captured layout overrides the preset position.").font(.system(size: 12)).foregroundStyle(HubTheme.secondary); Spacer(); Button("Clear capture") { resource.savedLayout = nil } }
                             }
-                        }.textFieldStyle(.roundedBorder).padding(18).background(panel, in: RoundedRectangle(cornerRadius: 12))
+                        }.textFieldStyle(HubTextFieldStyle()).padding(18).background(panel, in: RoundedRectangle(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(HubTheme.border))
                     }
-                    Button { project.resources.append(Resource()) } label: { Label("Add resource", systemImage: "plus") }.frame(maxWidth: .infinity).padding(14).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    Button { project.resources.append(Resource()) } label: { Label("Add resource", systemImage: "plus") }.buttonStyle(HubButtonStyle()).frame(maxWidth: .infinity).padding(.vertical, 4)
                 }
             }
-            Text("Small floating window centers a compact window on the selected display; it does not stay above other apps. Fill screen uses the available display area, keeping the Dock and menu accessible. Missing monitors fall back to display 1. Spaces are managed manually.").font(.caption).foregroundStyle(.secondary)
-            HStack { Text("\(project.resources.count) RESOURCES").font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary); Spacer(); Button("Save project") { if store.save(project) { dismiss() } }.buttonStyle(.borderedProminent).disabled(!valid) }
-        }.padding(16).frame(width: 640, height: 560).background(Color(red: 0.035, green: 0.042, blue: 0.055))
+            Text("Missing displays fall back to your main display. macOS desktops are managed in Mission Control.").font(.system(size: 12)).foregroundStyle(HubTheme.secondary)
+            HStack { Text("\(project.resources.count) resources").font(.system(size: 12)).foregroundStyle(.secondary); Spacer(); Button("Save project") { if store.save(project) { dismiss() } }.buttonStyle(HubButtonStyle(kind: .primary)).disabled(!valid) }
+        }.padding(28).frame(width: 740, height: 740).foregroundStyle(HubTheme.text).background(HubTheme.background).buttonStyle(HubButtonStyle(compact: true))
     }
     func pick(directory: Bool, app: Bool = false) -> String? {
         let panel = NSOpenPanel()
