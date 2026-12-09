@@ -39,9 +39,18 @@ struct Dashboard: View {
             VStack(alignment: .leading, spacing: 20) {
                 if geometry.size.height >= 560 {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Your workspace").font(.system(size: 27, weight: .semibold))
-                        Text("Pick up where you left off.").font(.system(size: 13)).foregroundStyle(HubTheme.secondary)
-                    }.padding(.top, 6)
+                        HStack(spacing: 7) {
+                            Circle().fill(accent).frame(width: 5, height: 5)
+                            Text("DEVHUB / COMMAND CENTER").font(.system(size: 10, weight: .medium, design: .monospaced)).tracking(1.8).foregroundStyle(accent)
+                        }.padding(.bottom, 8)
+                        Text("Your projects.\nReady on command.").font(.system(size: 29, weight: .semibold)).tracking(-0.7)
+                        Text("One place to launch, arrange, and put your work away.").font(.system(size: 12)).foregroundStyle(HubTheme.secondary)
+
+                    }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(CommandGrid().allowsHitTesting(false))
+                        .background(LinearGradient(colors: [accent.opacity(0.10), panel.opacity(0.5), HubTheme.background], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(0.16)))
                 }
                 HStack(spacing: 0) {
                     statistic("Projects", value: store.projects.filter { !$0.isArchived }.count)
@@ -170,7 +179,8 @@ struct Dashboard: View {
                 Button { Task { await controller.close(project) } } label: { Label("Close", systemImage: "xmark").frame(maxWidth: .infinity) }.buttonStyle(HubButtonStyle(compact: true)).disabled(!controller.active.contains(project.id)).help("Save and close this project’s windows")
             }.disabled(!controller.busy.isEmpty)
         }.padding(18)
-        .background(panel, in: RoundedRectangle(cornerRadius: 14))
+        .background(LinearGradient(colors: [HubTheme.raised.opacity(0.75), panel], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(alignment: .topLeading) { RoundedRectangle(cornerRadius: 2).fill(accent.opacity(0.75)).frame(width: 28, height: 2).padding(.leading, 18) }
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(HubTheme.border))
         .overlay(RoundedRectangle(cornerRadius: 13).stroke(dropTarget == project.id.uuidString ? accent : .clear, lineWidth: 2))
         .contentShape(RoundedRectangle(cornerRadius: 15))
@@ -186,4 +196,19 @@ struct Dashboard: View {
 private struct ProjectCardFrames: PreferenceKey {
     static var defaultValue: [UUID: CGRect] = [:]
     static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue(), uniquingKeysWith: { _, new in new }) }
+}
+
+private struct CommandGrid: View {
+    var body: some View {
+        Canvas { context, size in
+            var lines = Path()
+            for x in stride(from: CGFloat(0), through: size.width, by: 28) {
+                lines.move(to: CGPoint(x: x, y: 0)); lines.addLine(to: CGPoint(x: x, y: size.height))
+            }
+            for y in stride(from: CGFloat(0), through: size.height, by: 28) {
+                lines.move(to: CGPoint(x: 0, y: y)); lines.addLine(to: CGPoint(x: size.width, y: y))
+            }
+            context.stroke(lines, with: .color(.white.opacity(0.025)), lineWidth: 0.5)
+        }.accessibilityHidden(true)
+    }
 }
