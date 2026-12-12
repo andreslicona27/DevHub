@@ -24,6 +24,14 @@ struct AppSettings: View {
                     Divider()
                     Text("Project backups").font(.system(size: 16, weight: .semibold))
                     Text("Export includes every project's resources, commands, paths, icons, order, and captured layouts, including archived projects. It does not include source files, installed apps, or this Mac's shortcuts. Keep the file somewhere you trust.").font(.system(size: 12)).foregroundStyle(HubTheme.secondary)
+                    Text("Automatic backups keep the previous ten configuration versions locally whenever you save changes.").font(.system(size: 12)).foregroundStyle(HubTheme.secondary)
+                    HStack {
+                        Button("Open automatic backups") {
+                            do { try FileManager.default.createDirectory(at: store.backupDirectory, withIntermediateDirectories: true); NSWorkspace.shared.open(store.backupDirectory) }
+                            catch { notice = "The backups folder could not be opened. Check access to DevHub's Application Support folder." }
+                        }
+                    }
+                    Text("To recover a version, use Import projects and select a backup file. It will add copies without replacing current projects.").font(.caption).foregroundStyle(HubTheme.secondary)
                     HStack {
                         Button("Export projects…") { exportProjects() }.disabled(store.projects.isEmpty)
                         Button("Import projects…") { importProjects() }

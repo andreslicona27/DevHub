@@ -138,6 +138,22 @@ import Foundation
         precondition(!invalidShortcut.isValid)
         let restoredShortcut = try JSONDecoder().decode(ShortcutBinding.self, from: JSONEncoder().encode(defaultShortcut))
         precondition(restoredShortcut == defaultShortcut)
+        let backupStore = ProjectStore(url: directory.appendingPathComponent("automatic/projects.json"))
+        var changing = Project(name: "First version")
+        precondition(backupStore.save(changing))
+        for number in 0..<14 { changing.name = "Version \(number)"; precondition(backupStore.save(changing)) }
+        precondition(backupStore.automaticBackups.count == 10)
+        let newestBackup = try ProjectBackup.read(Data(contentsOf: backupStore.automaticBackups[0]))
+        precondition(newestBackup.projects[0].name == "Version 12")
+        let backupsBeforeNoChange = backupStore.automaticBackups
+        precondition(backupStore.save(changing) && backupStore.automaticBackups == backupsBeforeNoChange)
+        let receipt = WindowReceipt(pid: 123, launchedAt: Date(timeIntervalSince1970: 123), identifier: "window-id", title: "Project", windowID: 77)
+        let journal = SessionJournal(active: [a.id], hidden: [a.id], resources: [ResourceReceipt(projectID: a.id, resourceID: first.resources[0].id, windows: [receipt], tty: "/dev/ttys999", token: "unique-token")])
+        let roundTrip = try JSONDecoder().decode(SessionJournal.self, from: JSONEncoder().encode(journal))
+        precondition(roundTrip.active == [a.id] && roundTrip.hidden == [a.id] && roundTrip.resources[0].windows[0].launchedAt == receipt.launchedAt && roundTrip.resources[0].token == "unique-token" && roundTrip.resources[0].windows[0].windowID == 77)
+        precondition(ResourceReport(state: .failed, detail: "Test").canRetry)
+        precondition(!ResourceReport(state: .untracked, detail: "Test").canRetry)
+        precondition(!ResourceReport(state: .ready, detail: "Test").canRetry)
         // A failed write must not change the in-memory list or erase a damaged file.
         let corrupt = directory.appendingPathComponent("broken.json")
         try Data("broken".utf8).write(to: corrupt)
@@ -147,6 +163,6 @@ import Foundation
         precondition(original == "broken")
         let unwritable = ProjectStore(url: directory)
         precondition(!unwritable.save(first) && unwritable.projects.isEmpty)
-        print("Passed: captured layouts, backup round trip/import copies/invalid-file rejection, shortcut validation, thirds layouts, drag reorder in both directions, session lock/wake lifecycle, persistence, migration, archive/restore, resource toggles, icons, deletion, and failed-save protection.")
+        print("Passed: automatic backup retention, session journal, safe retry eligibility, captured layouts, backup round trip/import copies/invalid-file rejection, shortcut validation, thirds layouts, drag reorder in both directions, session lock/wake lifecycle, persistence, migration, archive/restore, resource toggles, icons, deletion, and failed-save protection.")
     }
 }

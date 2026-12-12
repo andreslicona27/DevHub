@@ -12,6 +12,7 @@ let panel = HubTheme.surface
         WindowGroup {
             Dashboard().environmentObject(store).environmentObject(controller).environmentObject(shortcuts)
                 .onAppear {
+                    controller.recoverSessions(store.projects)
                     shortcuts.onAction = { action in Task { await controller.performShortcut(action, projects: store.projects) } }
                 }
                 .preferredColorScheme(.dark).tint(accent)
@@ -30,6 +31,7 @@ struct Dashboard: View {
     @StoredState<Bool> private var showArchived = false
     @StoredState<Project?> private var deleting = nil
     @StoredState<Project?> private var closing = nil
+    @StoredState<Project?> private var statusProject = nil
     @StoredState<String?> private var dropTarget = nil
     @StoredState<UUID?> private var draggedProject = nil
     @StoredState<CGSize> private var dragOffset = .zero
@@ -102,6 +104,7 @@ struct Dashboard: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             controller.refreshActiveProjects(store.projects)
         }
+        .sheet(item: $statusProject) { project in ResourceStatusView(project: project).environmentObject(controller) }
         .sheet(item: $editing) { project in ProjectEditor(project: project).environmentObject(store).environmentObject(controller) }
         .confirmationDialog("Stop commands and close this project?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
             Button("Stop commands and close", role: .destructive) {
@@ -156,6 +159,7 @@ struct Dashboard: View {
                         })
                     .accessibilityLabel("Move project")
                 Menu {
+                    Button("Resource status") { statusProject = project }
                     Button("Edit project") { editing = project }
                     Button("Save open windows") { controller.save(project) }
                     Button("Capture current layout") { controller.captureLayout(project, store: store) }.disabled(!controller.active.contains(project.id) || !controller.busy.isEmpty)

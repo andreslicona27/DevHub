@@ -34,7 +34,7 @@ The dashboard starts at 640 × 520 and can shrink to 380 × 300. The top statist
 ## Current limits
 
 - Spaces enumeration and movement are not implemented: macOS does not provide a supported public Spaces management API. With one display, layouts share the current desktop; create and assign Spaces manually in Mission Control.
-- Tracking lasts for the current DevHub process. Existing windows are excluded; if an application reuses a window, DevHub reports that it cannot take control of that window. Browser tabs are not individually tracked.
+- Tracking is journaled for conservative reconnection after restarting DevHub (see v0.6 below). Existing windows are excluded; if an application reuses a window, DevHub reports that it cannot take control of that window. Browser tabs are not individually tracked.
 - New windows are identified in the target application during launch. Avoid manually opening other windows in the same application while a launch is in progress.
 - Some applications impose minimum window sizes or do not expose Accessibility controls. DevHub reports positioning failures.
 - Terminal termination and document saving depend on application support. Check any remaining prompts; DevHub does not force-kill unresponsive processes or discard unsaved work.
@@ -45,7 +45,7 @@ The dashboard starts at 640 × 520 and can shrink to 380 × 300. The top statist
 
 ```sh
 ./scripts/build-app.sh
-swiftc -parse-as-library -swift-version 5 Sources/DevHub/Models.swift Sources/DevHub/Backups.swift Sources/DevHub/Shortcuts.swift Tests/ModelChecks.swift -o /tmp/devhub-checks
+swiftc -parse-as-library -swift-version 5 Sources/DevHub/Models.swift Sources/DevHub/Backups.swift Sources/DevHub/SessionJournal.swift Sources/DevHub/Shortcuts.swift Tests/ModelChecks.swift -o /tmp/devhub-checks
 /tmp/devhub-checks
 ```
 
@@ -57,7 +57,7 @@ Use a project's **…** menu to **Archive project**, **Delete project**. Archive
 
 The project editor offers twelve project icons. Each resource has an **Active** checkbox: unchecked resources keep their settings but are skipped by Open, Hide, Save, and Save & close, including any already-running window for that resource. Re-enable the resource to manage it again.
 
-Show restores each tracked active resource independently. Already visible windows keep their position and focus; minimized windows are restored and hidden applications are unhidden. Show does not relaunch missing resource windows. Tracking is scoped to the current DevHub session, so keep DevHub running while managing your workspaces.
+Show restores each tracked active resource independently. Already visible windows keep their position and focus; minimized windows are restored and hidden applications are unhidden. Show does not relaunch missing resource windows. Session metadata is saved for conservative reconnection after DevHub restarts; see v0.6 below.
 
 Problems appear as inline explanations with suggested recovery steps rather than raw system errors or modal error alerts. Failed saves leave the previous saved configuration intact. If the saved file cannot be read, writes are blocked until it is repaired or restored, protecting the original data. App-owned dialogs (for example, a terminal confirmation or a save prompt) still belong to the other application.
 
@@ -67,7 +67,7 @@ Drag a card by its move handle beside the three-dot menu and drop it on another 
 
 Position now includes left/center/right thirds, top/middle/bottom thirds, and left/right/top/bottom two-thirds layouts. The preview shows the selected region. Applications may enforce minimum window sizes.
 
-Active status belongs to the session opened through DevHub, independent of temporary macOS Accessibility failures during screen lock or wake. It remains active until Save & Close finishes; pending save dialogs, inaccessible windows, and disabled resources with running windows keep the session active. Manually closing a window does not re-enable Open: finish the session through Save & Close. This state lasts while DevHub is running; quitting DevHub still ends its tracking.
+Active status belongs to the session opened through DevHub, independent of temporary macOS Accessibility failures during screen lock or wake. It remains active until Save & Close finishes; pending save dialogs, inaccessible windows, and disabled resources with running windows keep the session active. Manually closing a window does not re-enable Open: finish the session through Save & Close. Session activity is saved for reconnection after DevHub restarts; see v0.6 below.
 
 GitHub access is independent of the desktop app. If the saved CLI login has expired, run `gh auth login --hostname github.com --git-protocol https --web`, finish authorization, then run `gh auth setup-git` and `git push origin main`. No access token should be stored in this repository.
 
@@ -90,3 +90,13 @@ The dashboard, project editor, and Settings share a charcoal palette, consistent
 ## Standard window behaviour (v0.5.2)
 
 DevHub uses the standard macOS title bar and toolbar, with one app title and no extra logo/header row. macOS handles title-bar dragging, double-clicking, and subsequent keyboard focus normally. The dashboard starts without preselecting a control; it does not monitor window activation or intercept title-bar clicks. Settings and New project are available in the native toolbar.
+
+## Reliability improvements (v0.6)
+
+**Resource status:** choose Resource status from a project's menu. Each resource shows whether its window opened, needs attention, or could not be tracked. Retry is offered for failed launches and confirmed closed windows, and targets only that resource. Successfully opened but untracked resources cannot be retried automatically, to avoid duplicate launches. Window status is not a server health check or proof that a terminal command succeeded.
+
+**Restart tracking:** session metadata is saved in `Application Support/DevHub/sessions.json` after workspace operations and before quitting. Reopening DevHub reconnects only when the original process (PID and launch date) and a stable window ID match (or a unique Terminal token). Titles alone are never accepted as proof of ownership. Terminal windows use their project token. It never adopts arbitrary windows or relaunches a recovered project automatically. Changed or ambiguous identities remain untracked with an explanation. This works for sessions opened by v0.6 onward; windows opened by older builds have no journal. Accessibility permission is required for reconnection. After a Mac restart or application restart, old process identities do not match and windows are not adopted.
+
+**Automatic backups:** saves preserve the previous valid configuration in `Application Support/DevHub/Backups` and retain the ten most recent changed versions. Identical saves do not create backups. Settings provides a button to open the folder. Import any backup as copies to recover settings. These are local configuration backups, not backups of project source files, running commands, or installed applications.
+
+Live verification still requires a physical lock/unlock, display disconnect/reconnect, and a controlled terminal close on the installed app with its macOS permissions. Automated checks cover backup retention, journal serialization, retry eligibility, session lifecycle, and existing model behaviour; they do not simulate macOS permission dialogs or physical displays.

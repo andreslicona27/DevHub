@@ -9,14 +9,103 @@ import Darwin
     @Published var busy: Set<UUID> = []
     @Published var message: String?
     @Published var screens = NSScreen.screens
+    @Published private(set) var reports: [UUID: [UUID: ResourceReport]] = [:]
+    private var recovered = false
+    private var lastJournal = SessionJournal()
+    private let journalURL: URL
     private struct TerminalSession { let tty: String; let token: String; let resourceID: UUID }
     private var terminalTTYs: [UUID: [TerminalSession]] = [:]
     private var resourceWindows: [UUID: [UUID: [AXUIElement]]] = [:]
     private var owned: [UUID: [AXUIElement]] = [:]
     private var currentProjectID: UUID?
-    init() {
+    init(journalURL: URL? = nil) {
+        self.journalURL = journalURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DevHub/sessions.json")
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveJournal() }
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.screens = NSScreen.screens }
+        }
+    }
+    private func attribute(_ window: AXUIElement, _ key: String) -> String {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, key as CFString, &value) == .success else { return "" }
+        return value as? String ?? ""
+    }
+    private func windowNumber(_ window: AXUIElement, pid: pid_t) -> UInt32? {
+        var number: CFTypeRef?
+        if AXUIElementCopyAttributeValue(window, "AXWindowNumber" as CFString, &number) == .success, let number = number as? NSNumber { return number.uint32Value }
+        var position: CFTypeRef?; var dimensions: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
+              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &dimensions) == .success,
+              let position, let dimensions, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(dimensions) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero; var size = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(dimensions as! AXValue, .cgSize, &size) else { return nil }
+        let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let matches = list.filter { item in
+            guard (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  (item[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let bounds = item[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { return false }
+            return abs(frame.minX - point.x) < 1 && abs(frame.minY - point.y) < 1 && abs(frame.width - size.width) < 1 && abs(frame.height - size.height) < 1
+        }
+        guard matches.count == 1 else { return nil }
+        return (matches[0][kCGWindowNumber as String] as? NSNumber)?.uint32Value
+    }
+    private func saveJournal() {
+        guard recovered else { return }
+        var journal = SessionJournal(active: active, hidden: hidden)
+        for (projectID, resources) in resourceWindows {
+            for (resourceID, windows) in resources {
+                let receipts: [WindowReceipt] = windows.compactMap { window in
+                    var pid: pid_t = 0
+                    guard AXUIElementGetPid(window, &pid) == .success, let app = NSRunningApplication(processIdentifier: pid), let date = app.launchDate else { return nil }
+                    let identifier = attribute(window, "AXIdentifier")
+                    let title = attribute(window, kAXTitleAttribute)
+                    if identifier.isEmpty && title.isEmpty, let previous = lastJournal.resources.first(where: { $0.projectID == projectID && $0.resourceID == resourceID })?.windows.first(where: { $0.pid == pid && $0.launchedAt == date }) { return previous }
+                    return WindowReceipt(pid: pid, launchedAt: date, identifier: identifier, title: title, windowID: windowNumber(window, pid: pid))
+                }
+                let terminal = terminalTTYs[projectID]?.first { $0.resourceID == resourceID }
+                journal.resources.append(ResourceReceipt(projectID: projectID, resourceID: resourceID, windows: receipts, tty: terminal?.tty, token: terminal?.token))
+            }
+        }
+        do {
+            try FileManager.default.createDirectory(at: journalURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(journal).write(to: journalURL, options: .atomic)
+            lastJournal = journal
+        } catch { message = "Session tracking could not be saved. Check free disk space and DevHub's Application Support folder before quitting the app." }
+    }
+    func recoverSessions(_ projects: [Project]) {
+        guard !recovered, trusted else { return }
+        recovered = true
+        guard FileManager.default.fileExists(atPath: journalURL.path) else { return }
+        guard let data = try? Data(contentsOf: journalURL), let journal = try? JSONDecoder().decode(SessionJournal.self, from: data) else {
+            message = "Previous session tracking could not be read. Existing windows were left untouched. Your project configurations are still available."
+            return
+        }
+        lastJournal = journal
+        for id in journal.active where projects.contains(where: { $0.id == id }) {
+            sessions.opened(id)
+            if journal.hidden.contains(id) { sessions.hid(id) }
+        }
+        var claimed: [AXUIElement] = []
+        for receipt in journal.resources {
+            guard active.contains(receipt.projectID), projects.contains(where: { $0.id == receipt.projectID && $0.resources.contains(where: { $0.id == receipt.resourceID }) }) else { continue }
+            var matches: [AXUIElement] = []
+            for saved in receipt.windows {
+                guard let app = NSRunningApplication(processIdentifier: saved.pid), app.launchDate == saved.launchedAt else { continue }
+                let candidates = windows(app).filter { candidate in
+                    guard !claimed.contains(where: { CFEqual($0, candidate) }) else { return false }
+                    if let token = receipt.token { return attribute(candidate, kAXTitleAttribute).contains(token) }
+                    guard let savedID = saved.windowID else { return false }
+                    return windowNumber(candidate, pid: saved.pid) == savedID
+                }
+                if candidates.count == 1 { matches.append(candidates[0]); claimed.append(candidates[0]) }
+            }
+            resourceWindows[receipt.projectID, default: [:]][receipt.resourceID] = matches
+            owned[receipt.projectID, default: []].append(contentsOf: matches)
+            if let tty = receipt.tty, let token = receipt.token { terminalTTYs[receipt.projectID, default: []].append(TerminalSession(tty: tty, token: token, resourceID: receipt.resourceID)) }
+            reports[receipt.projectID, default: [:]][receipt.resourceID] = ResourceReport(state: matches.isEmpty ? .untracked : .ready, detail: matches.isEmpty ? "Could not identify the previous window confidently. It was left untouched. Close it directly before ending this session." : "Reconnected to the existing window after restarting DevHub.")
         }
     }
     var trusted: Bool { AXIsProcessTrusted() }
@@ -52,11 +141,18 @@ import Darwin
         return live
     }
     func refreshActiveProjects(_ projects: [Project]) {
+        recoverSessions(projects)
         // Activity ends only through Close, never because the screen locked.
         sessions.retain(Set(projects.map(\.id)))
         guard trusted else { return }
         for project in projects where active.contains(project.id) {
             let windows = managedWindows(project)
+            for resource in project.resources where resource.isEnabled && reports[project.id]?[resource.id]?.state == .ready {
+                let tracked = resourceWindows[project.id]?[resource.id] ?? []
+                if !tracked.isEmpty && !tracked.contains(where: { candidate in windows.contains { CFEqual($0, candidate) } }) {
+                    reports[project.id, default: [:]][resource.id] = ResourceReport(state: .closed, detail: "The tracked window was closed. Retry opens only this resource.")
+                }
+            }
             guard !windows.isEmpty else { continue }
             var hasHidden = false
             var allReadable = true
@@ -115,9 +211,9 @@ import Darwin
         if let error { throw NSError(domain: "DevHub.Automation", code: (error[NSAppleScript.errorNumber] as? Int) ?? 1) }
         return result
     }
-    func open(_ project: Project) async {
+    func open(_ project: Project, retryResource: UUID? = nil) async {
         guard busy.isEmpty else { message = "Wait for the current workspace operation to finish."; return }
-        guard !active.contains(project.id) else { message = "This project is already active. Use Show to restore hidden windows, or Save & close before opening a new session."; return }
+        guard !active.contains(project.id) || retryResource != nil else { message = "This project is already active. Use Show to restore hidden windows, or Save & close before opening a new session."; return }
         guard trusted else {
             message = "macOS has not granted window control to this copy of DevHub. Move this app to Applications and quit any other copies. In System Settings → Privacy & Security → Accessibility, remove the existing DevHub entry with the minus button, add DevHub from Applications, and enable it. Then quit and reopen DevHub. Current app: \(Bundle.main.bundleURL.path)"
             return
@@ -125,11 +221,11 @@ import Darwin
         guard project.resources.contains(where: \.isEnabled) else { message = "This project has no active resources. Edit the project and check Active beside a resource before opening it."; return }
         let live = liveWindows(project)
         busy.insert(project.id)
-        defer { busy.remove(project.id) }
+        defer { busy.remove(project.id); saveJournal() }
         var tracked = live
         var launched = false
         var failures: [String] = []
-        for resource in project.resources where resource.isEnabled {
+        for resource in project.resources where resource.isEnabled && (retryResource == nil || resource.id == retryResource) {
             let remaining = (resourceWindows[project.id]?[resource.id] ?? []).filter { candidate in
                 live.contains { CFEqual($0, candidate) }
             }
@@ -140,6 +236,8 @@ import Darwin
                 }
                 continue
             }
+            if retryResource != nil && reports[project.id]?[resource.id]?.canRetry != true { continue }
+            reports[project.id, default: [:]][resource.id] = ResourceReport(state: .opening, detail: "Opening resource…")
             terminalTTYs[project.id]?.removeAll { $0.resourceID == resource.id }
             let expectedApp: URL?
             switch resource.kind {
@@ -190,12 +288,27 @@ import Darwin
                     if !added.isEmpty { break }
                 }
                 if added.isEmpty { failures.append("\(resource.name): opened, but no new controllable window appeared. The app may have reused an existing window.") }
+                reports[project.id, default: [:]][resource.id] = ResourceReport(state: added.isEmpty ? .untracked : .ready, detail: added.isEmpty ? "The app opened without a new trackable window. Check it directly; retry is disabled to avoid duplicate launches." : "Window opened and tracked.")
                 resourceWindows[project.id, default: [:]][resource.id] = added
                 for window in added {
                     if !tracked.contains(where: { CFEqual($0, window) }) { tracked.append(window) }
-                    if !place(window, resource: resource) { failures.append("\(resource.name): this window could not be resized or moved.") }
+                    if !place(window, resource: resource) {
+                        reports[project.id, default: [:]][resource.id] = ResourceReport(state: .ready, detail: "The window is open, but its position could not be applied. Arrange it manually or check Accessibility permission.")
+                        failures.append("\(resource.name): this window could not be resized or moved.")
+                    }
                 }
-            } catch { failures.append("\(resource.name): \(explanation(error))") }
+                owned[project.id] = tracked
+                sessions.opened(project.id)
+                saveJournal()
+            } catch {
+                let detail = explanation(error)
+                let appeared = appWindows(expectedApp).filter { candidate in !before.contains { CFEqual($0, candidate) } }
+                resourceWindows[project.id, default: [:]][resource.id] = appeared
+                tracked.append(contentsOf: appeared)
+                reports[project.id, default: [:]][resource.id] = ResourceReport(state: appeared.isEmpty ? .failed : .untracked, detail: detail)
+                if !appeared.isEmpty { launched = true }
+                failures.append("\(resource.name): \(detail)")
+            }
         }
         owned[project.id] = tracked
         if launched || !tracked.isEmpty { sessions.opened(project.id); currentProjectID = project.id }
@@ -322,6 +435,7 @@ import Darwin
         if failed || windows.isEmpty {
             message = "Some project windows could not be shown. Unlock your Mac, finish any open app dialogs, and try Show again. If you closed the windows manually, use Save & close to end this session before opening it again."
         } else { sessions.showed(project.id); currentProjectID = project.id }
+        saveJournal()
     }
     @discardableResult func hide(_ project: Project) -> Bool {
         guard busy.isEmpty, active.contains(project.id) else { return false }
@@ -335,6 +449,7 @@ import Darwin
         if didHide { sessions.hid(project.id); currentProjectID = project.id }
         if windows.isEmpty { message = "No controllable project windows are available. Use Save & close to end this session if the windows were closed manually." }
         if failed { message = "Some windows could not be hidden. Finish any open dialogs in those apps and check DevHub’s Accessibility permission, then try Hide again." }
+        saveJournal()
         return !failed && !windows.isEmpty
     }
     private func stopForegroundProcess(tty: String) throws {
@@ -364,7 +479,7 @@ import Darwin
         guard busy.isEmpty else { return }
         guard trusted else { message = "Window control is unavailable. Unlock your Mac and check DevHub’s Accessibility permission before closing this project."; return }
         busy.insert(project.id)
-        defer { busy.remove(project.id) }
+        defer { busy.remove(project.id); saveJournal() }
         let live = managedWindows(project)
         var failures: [String] = []
         // Only target terminal sessions created by this project, never unrelated terminals.
@@ -404,6 +519,7 @@ import Darwin
         let remaining = liveWindows(project)
         if remaining.isEmpty && failures.isEmpty {
             sessions.closed(project.id)
+            for resource in project.resources where resource.isEnabled { reports[project.id, default: [:]][resource.id] = ResourceReport(state: .closed, detail: "Session closed.") }
             if currentProjectID == project.id { currentProjectID = nil }
             terminalTTYs.removeValue(forKey: project.id)
             resourceWindows.removeValue(forKey: project.id)

@@ -98,6 +98,10 @@ extension Project {
     @Published var error: String?
     private let url: URL
     private var canWrite = true
+    var backupDirectory: URL { url.deletingLastPathComponent().appendingPathComponent("Backups", isDirectory: true) }
+    var automaticBackups: [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: backupDirectory, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
     init(url: URL? = nil) {
         self.url = url ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DevHub/projects.json")
         do { if FileManager.default.fileExists(atPath: self.url.path) { projects = try JSONDecoder().decode([Project].self, from: Data(contentsOf: self.url)) } }
@@ -138,7 +142,20 @@ extension Project {
         guard canWrite else { error = "Save is unavailable until your existing project file can be read. Restore that file and reopen DevHub; it has not been overwritten."; return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(updated).write(to: url, options: .atomic)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let data = try encoder.encode(updated)
+            if FileManager.default.fileExists(atPath: url.path) {
+                let previous = try Data(contentsOf: url)
+                let previousProjects = try JSONDecoder().decode([Project].self, from: previous)
+                if try encoder.encode(previousProjects) != data {
+                    try FileManager.default.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
+                    let stamp = String(format: "%020.6f", Date().timeIntervalSince1970)
+                    try previous.write(to: backupDirectory.appendingPathComponent("projects-\(stamp)-\(UUID().uuidString).json"), options: .atomic)
+                }
+            }
+            try data.write(to: url, options: .atomic)
+            for old in automaticBackups.dropFirst(10) { try? FileManager.default.removeItem(at: old) }
             projects = updated
             error = nil
             return true
