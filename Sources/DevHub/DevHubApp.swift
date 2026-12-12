@@ -29,6 +29,7 @@ struct Dashboard: View {
     @StoredState<String> private var search = ""
     @StoredState<Bool> private var showArchived = false
     @StoredState<Project?> private var deleting = nil
+    @StoredState<Project?> private var closing = nil
     @StoredState<String?> private var dropTarget = nil
     @StoredState<UUID?> private var draggedProject = nil
     @StoredState<CGSize> private var dragOffset = .zero
@@ -102,6 +103,13 @@ struct Dashboard: View {
             controller.refreshActiveProjects(store.projects)
         }
         .sheet(item: $editing) { project in ProjectEditor(project: project).environmentObject(store).environmentObject(controller) }
+        .confirmationDialog("Stop commands and close this project?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
+            Button("Stop commands and close", role: .destructive) {
+                if let project = closing { Task { await controller.close(project) } }
+                closing = nil
+            }
+            Button("Cancel", role: .cancel) { closing = nil }
+        } message: { Text("Running commands in this project's active Terminal resources will be terminated. Other project windows will be saved and closed; apps may still ask about unsaved documents.") }
         .confirmationDialog("Delete this project configuration?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete project", role: .destructive) { if let deleting { store.remove(deleting) }; deleting = nil }
         } message: { Text("This permanently removes the project configuration. Open windows and your project files will stay untouched. Use Archive if you might need this configuration later.") }
@@ -163,7 +171,7 @@ struct Dashboard: View {
             HStack(spacing: 8) {
                 Button { Task { await controller.open(project) } } label: { Label(controller.busy.contains(project.id) ? "Opening" : "Open", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(HubButtonStyle(kind: .primary, compact: true)).disabled(controller.active.contains(project.id))
                 Button { if controller.hidden.contains(project.id) { controller.show(project) } else { controller.hide(project) } } label: { Label(controller.hidden.contains(project.id) ? "Show" : "Hide", systemImage: controller.hidden.contains(project.id) ? "eye" : "eye.slash").frame(maxWidth: .infinity) }.buttonStyle(HubButtonStyle(compact: true)).disabled(!controller.active.contains(project.id))
-                Button { Task { await controller.close(project) } } label: { Label("Close", systemImage: "xmark").frame(maxWidth: .infinity) }.buttonStyle(HubButtonStyle(compact: true)).disabled(!controller.active.contains(project.id)).help("Save and close this project’s windows")
+                Button { if project.resources.contains(where: { $0.isEnabled && $0.kind == .terminal }) { closing = project } else { Task { await controller.close(project) } } } label: { Label("Close", systemImage: "xmark").frame(maxWidth: .infinity) }.buttonStyle(HubButtonStyle(compact: true)).disabled(!controller.active.contains(project.id)).help("Save and close this project’s windows")
             }.disabled(!controller.busy.isEmpty)
         }.padding(18)
         .background(LinearGradient(colors: [HubTheme.raised.opacity(0.75), panel], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))

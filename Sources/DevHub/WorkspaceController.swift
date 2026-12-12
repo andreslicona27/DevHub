@@ -371,11 +371,15 @@ import Darwin
         for session in terminalTTYs[project.id] ?? [] where project.resources.contains(where: { $0.id == session.resourceID && $0.isEnabled }) {
             let tty = session.tty
             do {
-                let exists = try script("tell application \"Terminal\"\nrepeat with w in windows\nrepeat with t in tabs of w\nif tty of t is \(quote(tty)) and custom title of t is \(quote(session.token)) then return true\nend repeat\nend repeat\nreturn false\nend tell")?.booleanValue == true
-                guard exists else { continue }
+                let tabCount = try script("tell application \"Terminal\"\nrepeat with w in windows\nrepeat with t in tabs of w\nif tty of t is \(quote(tty)) and custom title of t is \(quote(session.token)) then return count of tabs of w\nend repeat\nend repeat\nreturn 0\nend tell")?.int32Value ?? 0
+                if tabCount == 0 { continue }
+                guard tabCount == 1 else {
+                    failures.append("A terminal session is unavailable or shares a window with other tabs. It was left untouched; move it to its own window and try Close again.")
+                    continue
+                }
                 try stopForegroundProcess(tty: tty)
                 try? await Task.sleep(for: .milliseconds(100))
-                let closed = try script("tell application \"Terminal\"\nrepeat with w in windows\nrepeat with t in tabs of w\nif tty of t is \(quote(tty)) and custom title of t is \(quote(session.token)) then\nif (count of tabs of w) is 1 then\nclose w\nreturn true\nelse\nreturn false\nend if\nend if\nend repeat\nend repeat\nreturn true\nend tell")?.booleanValue == true
+                let closed = try script("tell application \"Terminal\"\nrepeat with w in windows\nrepeat with t in tabs of w\nif tty of t is \(quote(tty)) and custom title of t is \(quote(session.token)) then\nif (count of tabs of w) is 1 then\nset previousCleanCommands to clean commands of t\nset clean commands of t to (previousCleanCommands & processes of t)\ntry\nclose w saving no\non error errorText number errorNumber\ntry\nset clean commands of t to previousCleanCommands\nend try\nerror errorText number errorNumber\nend try\nreturn true\nelse\nreturn false\nend if\nend if\nend repeat\nend repeat\nreturn true\nend tell")?.booleanValue == true
                 if !closed { failures.append("A project terminal now shares a window with other tabs. Its command was stopped; close that tab manually to keep your other tabs open.") }
             } catch { failures.append("Terminal: \(explanation(error))") }
         }
