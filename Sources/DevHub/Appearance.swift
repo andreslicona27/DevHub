@@ -82,15 +82,32 @@ struct ProjectCardMotion: ViewModifier {
     @StoredState<Bool> private var hovered = false
     func body(content: Content) -> some View {
         content
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(hovered ? 0.42 : 0), lineWidth: 1).allowsHitTesting(false))
-            .shadow(color: accent.opacity(hovered ? 0.08 : 0), radius: 12, y: 3)
-            .scaleEffect(hovered && !reduceMotion ? 1.008 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hovered)
-            .overlay(alignment: .top) {
+            .overlay {
+                RoundedRectangle(cornerRadius: 13)
+                    .fill(LinearGradient(colors: [accent.opacity(0.055), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .padding(1).opacity(hovered ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: hovered)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 14).inset(by: 1)
+                    .trim(from: 0, to: hovered ? 1 : 0)
+                    .stroke(LinearGradient(colors: [accent.opacity(0.8), accent.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: hovered ? 0.55 : 0.25), value: hovered)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .overlay {
                 if busy {
-                    ProgressView().progressViewStyle(.linear).tint(accent)
-                        .frame(maxWidth: .infinity).padding(.horizontal, 18)
-                        .accessibilityLabel("Workspace operation in progress")
+                    if reduceMotion {
+                        RoundedRectangle(cornerRadius: 14).inset(by: 1).strokeBorder(accent.opacity(0.7), lineWidth: 1.5)
+                            .allowsHitTesting(false).accessibilityLabel("Workspace operation in progress")
+                    } else {
+                        TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+                            let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
+                            RoundedRectangle(cornerRadius: 14).inset(by: 1)
+                                .strokeBorder(AngularGradient(colors: [accent.opacity(0.08), accent.opacity(0.15), accent, accent.opacity(0.08)], center: .center, angle: .degrees(phase * 360)), lineWidth: 1.8)
+                        }.allowsHitTesting(false).accessibilityLabel("Workspace operation in progress")
+                    }
                 }
             }
             .onHover { hovered = $0 }
