@@ -167,7 +167,6 @@ struct Dashboard: View {
             }.disabled(!controller.busy.isEmpty)
         }.padding(18)
         .background(LinearGradient(colors: [HubTheme.raised.opacity(0.75), panel], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(alignment: .topLeading) { RoundedRectangle(cornerRadius: 2).fill(accent.opacity(0.75)).frame(width: 28, height: 2).padding(.leading, 18) }
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(0.16)))
         .overlay(RoundedRectangle(cornerRadius: 13).stroke(dropTarget == project.id.uuidString ? accent : .clear, lineWidth: 2))
         .modifier(ProjectCardMotion(busy: controller.busy.contains(project.id)))

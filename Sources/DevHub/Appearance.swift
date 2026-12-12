@@ -90,11 +90,14 @@ struct ProjectCardMotion: ViewModifier {
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 14).inset(by: 1)
-                    .trim(from: 0, to: hovered ? 1 : 0)
-                    .stroke(LinearGradient(colors: [accent.opacity(0.8), accent.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-                    .animation(reduceMotion ? nil : .easeInOut(duration: hovered ? 0.55 : 0.25), value: hovered)
-                    .allowsHitTesting(false).accessibilityHidden(true)
+                GeometryReader { geometry in
+                    let radius: CGFloat = 13
+                    let perimeter = 2 * (geometry.size.width + geometry.size.height - 4) - 8 * radius + 2 * .pi * radius
+                    CardAccentPath()
+                        .trim(from: 0, to: hovered ? 1 : min(1, 28 / max(1, perimeter)))
+                        .stroke(LinearGradient(colors: [accent.opacity(0.8), accent.opacity(0.25)], startPoint: .topLeading, endPoint: .bottomTrailing), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: hovered ? 0.65 : 0.35), value: hovered)
+                }.allowsHitTesting(false).accessibilityHidden(true)
             }
             .overlay {
                 if busy {
@@ -111,5 +114,26 @@ struct ProjectCardMotion: ViewModifier {
                 }
             }
             .onHover { hovered = $0 }
+    }
+}
+
+/// Begins at the existing top accent, allowing that same segment to grow and retract.
+private struct CardAccentPath: Shape {
+    func path(in rect: CGRect) -> Path {
+        let frame = rect.insetBy(dx: 1, dy: 1)
+        let r: CGFloat = min(13, frame.width / 2, frame.height / 2)
+        let start = CGPoint(x: frame.minX + 18, y: frame.minY)
+        var path = Path()
+        path.move(to: start)
+        path.addLine(to: CGPoint(x: frame.maxX - r, y: frame.minY))
+        path.addArc(center: CGPoint(x: frame.maxX - r, y: frame.minY + r), radius: r, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        path.addLine(to: CGPoint(x: frame.maxX, y: frame.maxY - r))
+        path.addArc(center: CGPoint(x: frame.maxX - r, y: frame.maxY - r), radius: r, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        path.addLine(to: CGPoint(x: frame.minX + r, y: frame.maxY))
+        path.addArc(center: CGPoint(x: frame.minX + r, y: frame.maxY - r), radius: r, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        path.addLine(to: CGPoint(x: frame.minX, y: frame.minY + r))
+        path.addArc(center: CGPoint(x: frame.minX + r, y: frame.minY + r), radius: r, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        path.addLine(to: start)
+        return path
     }
 }
