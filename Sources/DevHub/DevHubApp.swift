@@ -24,6 +24,7 @@ struct Dashboard: View {
     @EnvironmentObject var store: ProjectStore
     @EnvironmentObject var controller: WorkspaceController
     @EnvironmentObject var shortcuts: ShortcutManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StoredState<Project?> private var editing = nil
     @StoredState<String> private var search = ""
     @StoredState<Bool> private var showArchived = false
@@ -45,8 +46,9 @@ struct Dashboard: View {
                     statistic("Displays", value: controller.screens.count)
                     statDivider
                     statistic("Resources", value: store.projects.reduce(0) { $0 + $1.resources.count })
-                }.padding(.vertical, 15).background(panel, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(accent.opacity(0.18)))
+                }.padding(.vertical, 15).background(CountsPanelDecoration())
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(accent.opacity(0.3)))
+                    .overlay(alignment: .topLeading) { Capsule().fill(accent.opacity(0.8)).frame(width: 42, height: 2).padding(.leading, 14).allowsHitTesting(false) }
                 if let notice = controller.message ?? store.error {
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "info.circle").foregroundStyle(accent)
@@ -120,7 +122,7 @@ struct Dashboard: View {
     private func statistic(_ title: String, value: Int, highlighted: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("\(value)").font(.system(size: 23, weight: .medium)).monospacedDigit()
-                .foregroundStyle(highlighted && value > 0 ? accent : HubTheme.text).contentTransition(.numericText())
+                .foregroundStyle(highlighted && value > 0 ? accent : HubTheme.text).contentTransition(.numericText()).animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: value)
             Text(title).font(.system(size: 11)).foregroundStyle(HubTheme.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14)
     }
@@ -168,6 +170,7 @@ struct Dashboard: View {
         .overlay(alignment: .topLeading) { RoundedRectangle(cornerRadius: 2).fill(accent.opacity(0.75)).frame(width: 28, height: 2).padding(.leading, 18) }
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(0.16)))
         .overlay(RoundedRectangle(cornerRadius: 13).stroke(dropTarget == project.id.uuidString ? accent : .clear, lineWidth: 2))
+        .modifier(ProjectCardMotion(busy: controller.busy.contains(project.id)))
         .contentShape(RoundedRectangle(cornerRadius: 15))
         .background(GeometryReader { geometry in
             Color.clear.preference(key: ProjectCardFrames.self, value: [project.id: geometry.frame(in: .named("projectGrid"))])

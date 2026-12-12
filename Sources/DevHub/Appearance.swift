@@ -57,3 +57,42 @@ struct HubSectionTitle: View {
         }
     }
 }
+
+struct CountsPanelDecoration: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [accent.opacity(0.20), accent.opacity(0.025), HubTheme.surface], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Canvas { context, size in
+                var grid = Path()
+                for x in stride(from: CGFloat(0), through: size.width, by: 24) {
+                    grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: size.height))
+                }
+                for y in stride(from: CGFloat(0), through: size.height, by: 24) {
+                    grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: size.width, y: y))
+                }
+                context.stroke(grid, with: .color(accent.opacity(0.065)), lineWidth: 0.5)
+            }
+        }.clipShape(RoundedRectangle(cornerRadius: 12)).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct ProjectCardMotion: ViewModifier {
+    let busy: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StoredState<Bool> private var hovered = false
+    func body(content: Content) -> some View {
+        content
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(accent.opacity(hovered ? 0.42 : 0), lineWidth: 1).allowsHitTesting(false))
+            .shadow(color: accent.opacity(hovered ? 0.08 : 0), radius: 12, y: 3)
+            .scaleEffect(hovered && !reduceMotion ? 1.008 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hovered)
+            .overlay(alignment: .top) {
+                if busy {
+                    ProgressView().progressViewStyle(.linear).tint(accent)
+                        .frame(maxWidth: .infinity).padding(.horizontal, 18)
+                        .accessibilityLabel("Workspace operation in progress")
+                }
+            }
+            .onHover { hovered = $0 }
+    }
+}
