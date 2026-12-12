@@ -35,7 +35,7 @@ private struct HubButtonSurface: View {
             .foregroundStyle(enabled ? HubTheme.text : HubTheme.secondary.opacity(0.4))
             .padding(.horizontal, compact ? 9 : 13).padding(.vertical, compact ? 8 : 10)
             .background(fill, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(kind == .primary || kind == .quiet ? .clear : Color.white.opacity(hovered && enabled ? 0.16 : 0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(kind == .primary || kind == .quiet ? .clear : (hovered && enabled ? accent.opacity(0.5) : Color.white.opacity(0.07))))
             .contentShape(RoundedRectangle(cornerRadius: 8))
             .onHover { hovered = $0 }
     }
