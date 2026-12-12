@@ -8,6 +8,7 @@ import Darwin
     var hidden: Set<UUID> { sessions.hidden }
     @Published var busy: Set<UUID> = []
     @Published var message: String?
+    @Published var switcherRequested = false
     @Published var screens = NSScreen.screens
     @Published private(set) var reports: [UUID: [UUID: ResourceReport]] = [:]
     private var recovered = false
@@ -140,10 +141,10 @@ import Darwin
         owned[project.id] = live
         return live
     }
-    func refreshActiveProjects(_ projects: [Project]) {
+    func refreshActiveProjects(_ projects: [Project], prune: Bool = true) {
         recoverSessions(projects)
         // Activity ends only through Close, never because the screen locked.
-        sessions.retain(Set(projects.map(\.id)))
+        if prune { sessions.retain(Set(projects.map(\.id))) }
         guard trusted else { return }
         for project in projects where active.contains(project.id) {
             let windows = managedWindows(project)
@@ -219,6 +220,13 @@ import Darwin
             return
         }
         guard project.resources.contains(where: \.isEnabled) else { message = "This project has no active resources. Edit the project and check Active beside a resource before opening it."; return }
+        let requested = project.resources.filter { $0.isEnabled && (retryResource == nil || $0.id == retryResource) }
+        let problems = requested.compactMap { resource -> String? in
+            guard let problem = resource.preflightProblem() else { return nil }
+            reports[project.id, default: [:]][resource.id] = ResourceReport(state: .failed, detail: problem)
+            return "\(resource.name): \(problem)"
+        }
+        guard problems.isEmpty else { message = "Nothing was launched. Fix these resource settings first:\n\n" + problems.joined(separator: "\n"); return }
         let live = liveWindows(project)
         busy.insert(project.id)
         defer { busy.remove(project.id); saveJournal() }
@@ -315,6 +323,7 @@ import Darwin
         if !failures.isEmpty { message = failures.joined(separator: "\n\n") }
     }
     func performShortcut(_ action: String, projects: [Project]) async {
+        if action == "switcher" { switcherRequested = true; NSApp.activate(ignoringOtherApps: true); return }
         guard busy.isEmpty else { message = "A workspace operation is still running. Try the shortcut again when it finishes."; return }
         let available = projects.filter { active.contains($0.id) }
         let current = available.first { $0.id == currentProjectID } ?? available.first { active.contains($0.id) }
@@ -337,6 +346,36 @@ import Darwin
         show(target)
     }
 
+    func openProjectFolder(_ folder: URL) {
+        if !NSWorkspace.shared.open(folder) { message = "The project folder could not be opened. Check that it still exists and that you have permission to access it." }
+    }
+    func switchToOpenProject(_ target: Project, projects: [Project]) {
+        guard busy.isEmpty, active.contains(target.id) else { return }
+        if let current = projects.first(where: { $0.id == currentProjectID }), current.id != target.id, !hidden.contains(current.id) {
+            guard hide(current) else { return }
+        }
+        show(target)
+    }
+    func openResource(_ resource: Resource, project: Project) async {
+        guard resource.isEnabled, reports[project.id]?[resource.id]?.state != .untracked else { return }
+        if reports[project.id]?[resource.id] == nil { reports[project.id, default: [:]][resource.id] = ResourceReport(state: .closed, detail: "Not opened yet.") }
+        await open(project, retryResource: resource.id)
+    }
+    func hideResource(_ resource: Resource, project: Project) {
+        var subset = project; subset.resources = [resource]
+        hide(subset)
+        refreshActiveProjects([project], prune: false)
+    }
+    func showResource(_ resource: Resource, project: Project) {
+        var subset = project; subset.resources = [resource]
+        show(subset)
+        refreshActiveProjects([project], prune: false)
+    }
+    func closeResource(_ resource: Resource, project: Project) async {
+        var subset = project; subset.resources = [resource]
+        await close(subset, resourceOnly: true)
+        refreshActiveProjects([project], prune: false)
+    }
     func captureLayout(_ project: Project, store: ProjectStore) {
         guard busy.isEmpty else { message = "Wait until the workspace operation finishes before capturing a layout."; return }
         guard trusted, !screens.isEmpty else { message = "Connect a display and enable DevHub’s Accessibility permission before capturing a layout."; return }
@@ -475,7 +514,7 @@ import Darwin
             if Darwin.kill(-group, SIGTERM) != 0 && errno != ESRCH { throw failure("The terminal command could not be stopped. Open its Terminal window and stop the command there before closing it.") }
         }
     }
-    func close(_ project: Project) async {
+    func close(_ project: Project, resourceOnly: Bool = false) async {
         guard busy.isEmpty else { return }
         guard trusted else { message = "Window control is unavailable. Unlock your Mac and check DevHub’s Accessibility permission before closing this project."; return }
         busy.insert(project.id)
@@ -517,13 +556,19 @@ import Darwin
         }
         try? await Task.sleep(for: .milliseconds(300))
         let remaining = liveWindows(project)
-        if remaining.isEmpty && failures.isEmpty {
+        let selectedIDs = Set(project.resources.map(\.id))
+        let otherResourceStillOpen = resourceOnly && reports[project.id, default: [:]].contains { key, report in
+            !selectedIDs.contains(key) && [.ready, .untracked, .opening].contains(report.state)
+        }
+        if remaining.isEmpty && failures.isEmpty && !otherResourceStillOpen {
             sessions.closed(project.id)
             for resource in project.resources where resource.isEnabled { reports[project.id, default: [:]][resource.id] = ResourceReport(state: .closed, detail: "Session closed.") }
             if currentProjectID == project.id { currentProjectID = nil }
             terminalTTYs.removeValue(forKey: project.id)
             resourceWindows.removeValue(forKey: project.id)
             if live.isEmpty { message = "The DevHub session has ended. Any windows the app could not track may still be open; close those directly in their apps." }
+        } else if resourceOnly && managedWindows(project).isEmpty && failures.isEmpty {
+            for resource in project.resources { reports[project.id, default: [:]][resource.id] = ResourceReport(state: .closed, detail: "Resource closed.") }
         } else if failures.isEmpty {
             message = "Some project windows are still open. Finish their save or close dialogs, then press Save & close again. Inactive resources are left untouched; re-enable them to close their windows through DevHub."
         }

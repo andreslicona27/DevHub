@@ -45,7 +45,7 @@ The dashboard starts at 640 × 520 and can shrink to 380 × 300. The top statist
 
 ```sh
 ./scripts/build-app.sh
-swiftc -parse-as-library -swift-version 5 Sources/DevHub/Models.swift Sources/DevHub/Backups.swift Sources/DevHub/SessionJournal.swift Sources/DevHub/Shortcuts.swift Tests/ModelChecks.swift -o /tmp/devhub-checks
+swiftc -parse-as-library -swift-version 5 Sources/DevHub/Models.swift Sources/DevHub/ProjectUtilities.swift Sources/DevHub/Backups.swift Sources/DevHub/SessionJournal.swift Sources/DevHub/Shortcuts.swift Tests/ModelChecks.swift -o /tmp/devhub-checks
 /tmp/devhub-checks
 ```
 
@@ -100,3 +100,11 @@ DevHub uses the standard macOS title bar and toolbar, with one app title and no 
 **Automatic backups:** saves preserve the previous valid configuration in `Application Support/DevHub/Backups` and retain the ten most recent changed versions. Identical saves do not create backups. Settings provides a button to open the folder. Import any backup as copies to recover settings. These are local configuration backups, not backups of project source files, running commands, or installed applications.
 
 Live verification still requires a physical lock/unlock, display disconnect/reconnect, and a controlled terminal close on the installed app with its macOS permissions. Automated checks cover backup retention, journal serialization, retry eligibility, session lifecycle, and existing model behaviour; they do not simulate macOS permission dialogs or physical displays.
+
+## Project tools (v0.7)
+
+- **Duplicate project** in the project menu copies resources, layout, and icon with new project/resource IDs and a unique name. The copy is not running and is not archived; the editor opens so you can change its paths.
+- **Open project folder** opens an existing application target folder or terminal working folder in Finder. File targets use their parent directory. When multiple folders are configured, a submenu lets you choose; missing folders are excluded.
+- **Resource status** now provides Open/Retry, Show, Hide, and Close for each enabled resource. Actions target only its tracked windows; other resources remain open. Terminal Close asks for confirmation in DevHub. Untracked resources cannot be adopted or reopened automatically.
+- **Quick project switcher** is available in the native toolbar and as a configurable general shortcut in Settings. Search open projects and press Return to select the first match, or click a result. It hides the previous project and shows the selected open project without launching inactive projects.
+- **Preflight checks** validate enabled resources before a launch: installed application paths, target paths, terminal working folders, nonempty commands, and supported links. If a requested resource fails validation, nothing in that launch request opens. Resource status explains what to fix. These checks do not execute commands, verify a server's health, or guarantee an application's subsequent launch succeeds.

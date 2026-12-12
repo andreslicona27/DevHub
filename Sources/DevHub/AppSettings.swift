@@ -21,6 +21,7 @@ struct AppSettings: View {
                     ShortcutRow(action: "next", title: "Next open project")
                     ShortcutRow(action: "previous", title: "Previous open project")
                     ShortcutRow(action: "toggle", title: "Hide / show current project")
+                    ShortcutRow(action: "switcher", title: "Quick project switcher")
                     Divider()
                     Text("Project backups").font(.system(size: 16, weight: .semibold))
                     Text("Export includes every project's resources, commands, paths, icons, order, and captured layouts, including archived projects. It does not include source files, installed apps, or this Mac's shortcuts. Keep the file somewhere you trust.").font(.system(size: 12)).foregroundStyle(HubTheme.secondary)

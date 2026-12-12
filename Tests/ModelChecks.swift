@@ -154,6 +154,27 @@ import Foundation
         precondition(ResourceReport(state: .failed, detail: "Test").canRetry)
         precondition(!ResourceReport(state: .untracked, detail: "Test").canRetry)
         precondition(!ResourceReport(state: .ready, detail: "Test").canRetry)
+        let duplicateStore = ProjectStore(url: directory.appendingPathComponent("duplicates.json"))
+        precondition(duplicateStore.save(capturedProject))
+        let copy = duplicateStore.duplicate(capturedProject)!
+        let secondCopy = duplicateStore.duplicate(capturedProject)!
+        precondition(copy.id != capturedProject.id && copy.resources[0].id != capturedProject.resources[0].id)
+        precondition(copy.resources[0].savedLayout == layout && copy.name != secondCopy.name)
+        precondition(!copy.isArchived)
+        var invalid = Resource(kind: .terminal, name: "Command", target: "", directory: directory.path)
+        precondition(invalid.preflightProblem() != nil)
+        invalid.target = "echo test"
+        precondition(invalid.preflightProblem() == nil)
+        invalid.directory = directory.appendingPathComponent("missing").path
+        precondition(invalid.preflightProblem() != nil)
+        invalid.isEnabled = false
+        precondition(invalid.preflightProblem() == nil)
+        let invalidURL = Resource(kind: .website, name: "Web", target: "wrong://example")
+        precondition(invalidURL.preflightProblem() != nil)
+        let validURL = Resource(kind: .website, name: "Web", target: "https://example.com")
+        precondition(validURL.preflightProblem() == nil)
+        let folderProject = Project(name: "Folders", resources: [Resource(kind: .terminal, name: "Server", target: "echo test", directory: directory.path)])
+        precondition(folderProject.folderURLs.map(\.path) == [directory.path])
         // A failed write must not change the in-memory list or erase a damaged file.
         let corrupt = directory.appendingPathComponent("broken.json")
         try Data("broken".utf8).write(to: corrupt)
@@ -163,6 +184,6 @@ import Foundation
         precondition(original == "broken")
         let unwritable = ProjectStore(url: directory)
         precondition(!unwritable.save(first) && unwritable.projects.isEmpty)
-        print("Passed: automatic backup retention, session journal, safe retry eligibility, captured layouts, backup round trip/import copies/invalid-file rejection, shortcut validation, thirds layouts, drag reorder in both directions, session lock/wake lifecycle, persistence, migration, archive/restore, resource toggles, icons, deletion, and failed-save protection.")
+        print("Passed: project duplication, preflight validation, project folders, automatic backup retention, session journal, safe retry eligibility, captured layouts, backup round trip/import copies/invalid-file rejection, shortcut validation, thirds layouts, drag reorder in both directions, session lock/wake lifecycle, persistence, migration, archive/restore, resource toggles, icons, deletion, and failed-save protection.")
     }
 }

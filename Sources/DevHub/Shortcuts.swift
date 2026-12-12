@@ -22,7 +22,7 @@ struct ShortcutBinding: Codable, Equatable {
 }
 
 @MainActor final class ShortcutManager: ObservableObject {
-    static let supportedActions: Set<String> = ["next", "previous", "toggle"]
+    static let supportedActions: Set<String> = ["next", "previous", "toggle", "switcher"]
     @Published private(set) var bindings: [String: ShortcutBinding] = [:]
     @Published var message: String?
     var onAction: ((String) -> Void)?

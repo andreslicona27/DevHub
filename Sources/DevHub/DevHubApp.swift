@@ -95,6 +95,7 @@ struct Dashboard: View {
         .background(NeutralInitialFocus().frame(width: 0, height: 0))
         .toolbar {
             ToolbarItemGroup(placement: .automatic) {
+                Button { controller.switcherRequested = true } label: { Label("Switch project", systemImage: "rectangle.2.swap") }.help("Quick project switcher")
                 SettingsLink { Label("Settings", systemImage: "gearshape") }.help("Settings · ⌘,")
                 Button { editing = Project() } label: { Label("New project", systemImage: "plus") }.help("New project")
             }
@@ -104,6 +105,7 @@ struct Dashboard: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             controller.refreshActiveProjects(store.projects)
         }
+        .sheet(isPresented: $controller.switcherRequested) { ProjectSwitcher().environmentObject(store).environmentObject(controller) }
         .sheet(item: $statusProject) { project in ResourceStatusView(project: project).environmentObject(controller) }
         .sheet(item: $editing) { project in ProjectEditor(project: project).environmentObject(store).environmentObject(controller) }
         .confirmationDialog("Stop commands and close this project?", isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } })) {
@@ -159,6 +161,12 @@ struct Dashboard: View {
                         })
                     .accessibilityLabel("Move project")
                 Menu {
+                    Button("Duplicate project") { if let copy = store.duplicate(project) { showArchived = false; editing = copy } }
+                    if project.folderURLs.count == 1, let folder = project.folderURLs.first {
+                        Button("Open project folder") { controller.openProjectFolder(folder) }
+                    } else if !project.folderURLs.isEmpty {
+                        Menu("Open project folder") { ForEach(project.folderURLs, id: \.path) { folder in Button(folder.path) { controller.openProjectFolder(folder) } } }
+                    } else { Button("Open project folder") {}.disabled(true) }
                     Button("Resource status") { statusProject = project }
                     Button("Edit project") { editing = project }
                     Button("Save open windows") { controller.save(project) }
